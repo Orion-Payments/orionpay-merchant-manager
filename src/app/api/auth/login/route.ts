@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 
 const backendApiV1 =
   process.env.NEXT_PUBLIC_API_URL ??
@@ -145,6 +146,8 @@ export async function POST(req: NextRequest) {
     headers: {
       'Content-Type': 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
+      'X-Idempotency-Key': req.headers.get('x-idempotency-key') ?? crypto.randomUUID(),
+      'X-Correlation-ID': req.headers.get('x-correlation-id') ?? crypto.randomUUID(),
     },
     body: JSON.stringify({ email: username, password }),
   });

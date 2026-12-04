@@ -7,6 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { useToast } from './use-toast';
 import { MerchantService } from '../services/merchant-service';
+import { AuthService } from '../services/auth-service';
 
 /**
  * Esquema de Validação do Onboarding (Zod).
@@ -96,14 +97,48 @@ export function useMerchantOnboarding() {
       
       toast({
         title: "Cadastro Realizado!",
-        description: "Seu estabelecimento foi registrado com sucesso. Redirecionando...",
+        description: "Seu estabelecimento foi registrado com sucesso. Autenticando...",
         variant: "success",
       });
 
-      // Aguarda 2 segundos para o usuário ver o feedback visual antes de redirecionar
-      setTimeout(() => {
-        router.push('/');
-      }, 2000);
+      // Efetuar o Login automaticamente com a senha cadastrada para usar o token gerado
+      try {
+        await AuthService.login({ email: data.email, password: data.password });
+        
+        // Salvar o nome do Lojista que está cadastrado para exibição imediata
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('auth:merchantName', data.name);
+        }
+
+        toast({
+          title: "Autenticado com sucesso!",
+          description: "Acessando a plataforma...",
+          variant: "success",
+        });
+
+        // Aguarda 1.5 segundos para o usuário ver o feedback visual antes de redirecionar
+        setTimeout(() => {
+          router.push('/dashboard');
+        }, 1500);
+      } catch (loginErr) {
+        console.warn('Falha no login automático após cadastro:', loginErr);
+        // Se falhar o login automático, salva o nome para uso futuro se possível e envia para a tela de login
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem('auth:merchantName', data.name);
+          } catch {}
+        }
+        
+        toast({
+          title: "Cadastro Concluído",
+          description: "Por favor, realize o login para acessar a plataforma.",
+          variant: "success",
+        });
+        
+        setTimeout(() => {
+          router.push('/');
+        }, 2500);
+      }
     } catch (error: unknown) {
       const errorMessage =
         typeof error === 'object' && error !== null && 'friendlyMessage' in error && typeof (error as { friendlyMessage?: unknown }).friendlyMessage === 'string'

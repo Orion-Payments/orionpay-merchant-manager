@@ -7,25 +7,90 @@ import { AuthService } from '@/services/auth-service';
 import { MerchantService } from '@/services/merchant-service';
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  const merchantId = AuthService.getMerchantId() ?? '';
+  const [merchantId, setMerchantId] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return AuthService.getMerchantId() ?? '';
+  });
+  const [merchantName, setMerchantName] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return AuthService.getMerchantName() ?? '';
+  });
+
   useTransactionRealtimeNotifications(merchantId);
 
-  const [merchantName, setMerchantName] = useState<string>(() => AuthService.getMerchantName() ?? '');
-
   useEffect(() => {
-    if (!merchantId) return;
-    if (merchantName) return;
+    if (typeof window === 'undefined') return;
 
-    MerchantService.getMerchantProfile(merchantId)
-      .then((profile) => {
-        const name = profile?.name?.trim() ?? '';
-        if (!name) return;
-        setMerchantName(name);
-        try {
-          localStorage.setItem('auth:merchantName', name);
-        } catch {}
-      })
-      .catch(() => undefined);
+    const syncFromStorage = () => {
+      const storedId = AuthService.getMerchantId() ?? '';
+      const storedName = AuthService.getMerchantName() ?? '';
+      
+      let changed = false;
+      if (storedId && storedId !== merchantId) {
+        setMerchantId(storedId);
+        changed = true;
+      }
+      if (storedName && storedName !== merchantName) {
+        setMerchantName(storedName);
+        changed = true;
+      }
+      return changed;
+    };
+
+    // 1. Tenta sincronizar do storage imediatamente
+    syncFromStorage();
+
+    // 2. Busca ativa na API baseada nas informações que temos
+    const idToUse = merchantId || AuthService.getMerchantId();
+    const nameToUse = merchantName || AuthService.getMerchantName();
+
+    if (idToUse && !nameToUse) {
+      // Temos ID mas não temos o nome, consultamos o perfil
+      MerchantService.getMerchantProfile(idToUse)
+        .then((profile) => {
+          const name = profile?.name?.trim() ?? '';
+          if (name) {
+            setMerchantName(name);
+            try { localStorage.setItem('auth:merchantName', name); } catch {}
+          }
+        })
+        .catch(() => {
+          // Backup: Se falhar perfil, tenta chamar o /me para obter nome
+          AuthService.me().then((data: any) => {
+            const rec = data || {};
+            const n = rec.merchantName || rec.merchant?.name || rec.user?.name || '';
+            if (n) {
+              setMerchantName(n);
+              try { localStorage.setItem('auth:merchantName', n); } catch {}
+            }
+          }).catch(() => {});
+        });
+    } else if (!idToUse) {
+      // Não temos nem ID nem Nome, precisamos forçar uma chamada de /me urgente
+      AuthService.me().then((data: any) => {
+        const rec = data || {};
+        const resolvedId = rec.merchantId || rec.merchant?.id || rec.user?.merchantId || '';
+        const n = rec.merchantName || rec.merchant?.name || rec.user?.name || '';
+        
+        if (resolvedId) {
+          setMerchantId(resolvedId);
+          try { localStorage.setItem('auth:merchantId', resolvedId); } catch {}
+        }
+        if (n) {
+          setMerchantName(n);
+          try { localStorage.setItem('auth:merchantName', n); } catch {}
+        }
+      }).catch(() => {});
+    }
+
+    // 3. Listeners para sincronismo instantâneo durante navegação de abas ou fluxos async
+    window.addEventListener('storage', syncFromStorage);
+    const interval = setInterval(syncFromStorage, 1500);
+
+    return () => {
+      window.removeEventListener('storage', syncFromStorage);
+      clearInterval(interval);
+    };
   }, [merchantId, merchantName]);
 
   const initials = useMemo(() => {

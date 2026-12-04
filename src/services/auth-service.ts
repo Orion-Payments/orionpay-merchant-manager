@@ -13,6 +13,7 @@ type TokenResponse = {
   refreshTokenExpiresInSeconds: number;
   role?: string;
   merchantId?: string;
+  merchantName?: string;
 };
 
 const ACCESS_TOKEN_KEY = 'auth:accessToken';
@@ -50,7 +51,20 @@ const normalizeTokenResponse = (raw: unknown): TokenResponse => {
       ? record.merchantId
       : typeof record.merchant_id === 'string'
         ? record.merchant_id
-        : undefined;
+        : typeof record.merchant === 'object' && record.merchant !== null && typeof (record.merchant as any).id === 'string'
+          ? (record.merchant as any).id
+          : undefined;
+
+  const merchantName =
+    typeof record.userName === 'string'
+      ? record.userName
+      : typeof record.merchantName === 'string'
+        ? record.merchantName
+        : typeof record.merchant_name === 'string'
+          ? record.merchant_name
+          : typeof record.merchant === 'object' && record.merchant !== null && typeof (record.merchant as any).name === 'string'
+            ? (record.merchant as any).name
+            : undefined;
 
   return {
     accessToken,
@@ -60,6 +74,7 @@ const normalizeTokenResponse = (raw: unknown): TokenResponse => {
     refreshTokenExpiresInSeconds: Number.isFinite(refreshTokenExpiresInSeconds) ? refreshTokenExpiresInSeconds : 0,
     role,
     merchantId,
+    merchantName,
   };
 };
 
@@ -68,6 +83,11 @@ const TokenStorage = {
     if (typeof window === 'undefined') return;
     const accessExp = nowSeconds() + (tokens.accessTokenExpiresInSeconds ?? 0);
     const refreshExp = nowSeconds() + (tokens.refreshTokenExpiresInSeconds ?? 0);
+    
+    // Limpeza obrigatória para evitar conflitos de ID entre sessões
+    localStorage.removeItem(MERCHANT_ID_KEY);
+    localStorage.removeItem(MERCHANT_NAME_KEY);
+    
     localStorage.setItem(ACCESS_TOKEN_KEY, tokens.accessToken);
     localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken);
     localStorage.setItem(TOKEN_TYPE_KEY, tokens.tokenType ?? 'Bearer');
@@ -75,6 +95,9 @@ const TokenStorage = {
     localStorage.setItem(REFRESH_EXPIRES_AT_KEY, String(refreshExp));
     if (typeof tokens.merchantId === 'string' && tokens.merchantId.trim()) {
       localStorage.setItem(MERCHANT_ID_KEY, tokens.merchantId);
+    }
+    if (typeof tokens.merchantName === 'string' && tokens.merchantName.trim()) {
+      localStorage.setItem(MERCHANT_NAME_KEY, tokens.merchantName);
     }
     if (typeof tokens.role === 'string' && tokens.role.trim()) {
       localStorage.setItem(ROLE_KEY, tokens.role);
@@ -201,7 +224,42 @@ export const AuthService = {
     const response = await authApi.get('/api/auth/me', {
       headers: token ? { Authorization: `${type} ${token}` } : {},
     });
-    return response.data;
+    
+    // Tentar extrair e salvar merchantId preventivamente
+    const data = response.data;
+    if (typeof data === 'object' && data !== null) {
+      const record = data as Record<string, any>;
+      const id = 
+        record.merchantId || 
+        record.merchant_id || 
+        record.merchant?.id || 
+        record.user?.merchantId || 
+        record.user?.merchant_id;
+        
+      const name = 
+        record.userName || 
+        record.merchantName || 
+        record.merchant_name || 
+        record.merchant?.name || 
+        record.user?.userName ||
+        record.user?.merchantName ||
+        record.user?.name ||
+        record.name;
+        
+      if (typeof id === 'string' && id.trim()) {
+        try {
+          localStorage.setItem(MERCHANT_ID_KEY, id);
+        } catch {}
+      }
+
+      if (typeof name === 'string' && name.trim()) {
+        try {
+          localStorage.setItem(MERCHANT_NAME_KEY, name);
+        } catch {}
+      }
+    }
+    
+    return data;
   },
   getAccessToken(): string | null {
     return TokenStorage.getAccessToken();

@@ -16,17 +16,21 @@ import {
   TrendingUp,
   Building2,
   ShieldCheck,
-  LifeBuoy
+  LifeBuoy,
+  Wallet
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { LogoutService } from '@/services/logout-service';
 import { useToast } from '@/hooks/use-toast';
+import { AuthService } from '@/services/auth-service';
+import { useEffect } from 'react';
 
 const menuItems = [
   { icon: LayoutDashboard, label: 'Dashboard', href: '/dashboard' },
   { icon: Receipt, label: 'Transações', href: '/transactions' },
   { icon: CalendarClock, label: 'Agenda Financeira', href: '/settlement' },
   { icon: TrendingUp, label: 'Antecipação', href: '/anticipation' },
+  { icon: Wallet, label: 'Extrato de Saques', href: '/withdrawals' },
   { icon: Terminal, label: 'Terminais', href: '/terminals' },
   { icon: CreditCard, label: 'Minhas Taxas', href: '/pricing' },
   { icon: LifeBuoy, label: 'Suporte', href: '/support' },
@@ -34,9 +38,37 @@ const menuItems = [
 
 export function Sidebar() {
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [merchantName, setMerchantName] = useState<string>('');
   const pathname = usePathname();
   const router = useRouter();
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    
+    const loadName = () => {
+      const name = AuthService.getMerchantName() || localStorage.getItem('auth:merchantName') || '';
+      if (name) setMerchantName(name);
+    };
+
+    loadName();
+
+    // Listener para sincronização de storage entre abas
+    const handleStorage = () => loadName();
+    window.addEventListener('storage', handleStorage);
+    
+    // Checagem de redundância para garantir sincronismo logo após o login
+    const interval = setInterval(loadName, 2000);
+    
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      clearInterval(interval);
+    };
+  }, []);
+
+  const initials = merchantName
+    ? merchantName.split(/\s+/).filter(Boolean).slice(0, 2).map((n) => n[0]).join('').toUpperCase()
+    : 'OP';
 
   return (
     <aside 
@@ -76,6 +108,30 @@ export function Sidebar() {
       </nav>
 
       <div className="p-4 border-t border-secondary space-y-2">
+        {/* Widget de Perfil do Lojista */}
+        {!isCollapsed && merchantName && (
+          <div className="mb-4 p-3 bg-secondary/30 rounded-xl flex items-center gap-3 border border-secondary/50 animate-in fade-in duration-300 overflow-hidden">
+            <div className="w-8 h-8 rounded-full bg-accent flex items-center justify-center text-accent-foreground font-bold shrink-0 text-xs shadow-sm">
+              {initials}
+            </div>
+            <div className="overflow-hidden leading-tight">
+              <p className="text-xs font-bold tracking-wide text-primary-foreground truncate">{merchantName}</p>
+              <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-medium mt-0.5">Lojista Autenticado</p>
+            </div>
+          </div>
+        )}
+        
+        {isCollapsed && merchantName && (
+          <div className="flex justify-center mb-4">
+            <div className="w-8 h-8 rounded-full bg-accent flex items-center justify-center text-accent-foreground font-bold text-xs shrink-0 cursor-help shadow-sm group relative">
+              {initials}
+              <div className="absolute left-full ml-2 bg-slate-900 text-white text-xs px-2 py-1 rounded-md font-medium opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity whitespace-nowrap z-50 shadow-lg">
+                {merchantName}
+              </div>
+            </div>
+          </div>
+        )}
+
         <Link 
           href="/settings"
           className={cn(

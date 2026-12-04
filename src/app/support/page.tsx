@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { 
@@ -69,7 +69,7 @@ const mockTickets: Ticket[] = [
   { id: '#ORP-1012', subject: 'Alteração de taxas de crédito', category: 'Taxas', status: 'CLOSED', lastUpdate: '10 Mar, 16:45', hasNewMessage: false, messages: [] },
 ];
 
-export default function SupportPage() {
+function SupportPageContent() {
   const { toast } = useToast();
   const searchParams = useSearchParams();
   const [tickets] = useState<Ticket[]>(mockTickets);
@@ -255,5 +255,13 @@ export default function SupportPage() {
         </div>
       </div>
     </MainLayout>
+  );
+}
+
+export default function SupportPage() {
+  return (
+    <Suspense fallback={<MainLayout><div className="flex items-center justify-center min-h-[50vh]"><Loader2 className="animate-spin text-[#0A2540]" size={32} /></div></MainLayout>}>
+      <SupportPageContent />
+    </Suspense>
   );
 }

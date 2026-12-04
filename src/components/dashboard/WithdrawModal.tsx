@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Loader2, Wallet } from 'lucide-react';
+import { Loader2, Wallet, Info, AlertTriangle } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { WithdrawalService } from '@/services/withdrawal-service';
@@ -47,10 +47,14 @@ export function WithdrawModal({
   const [touched, setTouched] = useState(false);
   const [apiError, setApiError] = useState<string | undefined>(undefined);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isSuccess, setIsSuccess] = useState(false);
 
   const amount = useMemo(() => parseCurrencyToNumber(amountInput), [amountInput]);
-  const exceedsBalance = amount > availableBalance;
+  
+  // Usar centavos inteiros para evitar erros de precisão de ponto flutuante (ex: 100.00 > 100.00000001)
+  const amountCents = Math.round(amount * 100);
+  const availableCents = Math.round(availableBalance * 100);
+  
+  const exceedsBalance = amountCents > availableCents;
   const futureBalance = Math.max(totalBalance - availableBalance, 0);
   const isPixKeyValid = pixKey.trim().length > 0;
   const isAmountValid = amount > 0 && !exceedsBalance;
@@ -62,7 +66,6 @@ export function WithdrawModal({
     setTouched(false);
     setApiError(undefined);
     setIsSubmitting(false);
-    setIsSuccess(false);
   };
 
   const handleSubmit = async () => {
@@ -72,20 +75,62 @@ export function WithdrawModal({
 
     setIsSubmitting(true);
     try {
-      const status = await WithdrawalService.requestWithdrawal(merchantId, amount, pixKey.trim());
-      if (status === 200 || status === 201 || status === 202) {
-        setIsSuccess(true);
+      const response = await WithdrawalService.requestWithdrawal(merchantId, amount, pixKey.trim());
+      const status = response.status;
+      
+      if (status === 200 || status === 201) {
+        onOpenChange(false);
+        queryClient.invalidateQueries({ queryKey: ['dashboard', merchantId] });
+        queryClient.invalidateQueries({ queryKey: ['withdrawals', merchantId] });
         revalidateDashboard(merchantId);
-        queryClient.invalidateQueries({ queryKey: ['transaction-statement', merchantId] });
-        queryClient.invalidateQueries({ queryKey: ['transactions-latest', merchantId] });
+        toast({ 
+          title: 'Saque realizado!', 
+          description: 'O valor deve cair na sua conta em instantes.', 
+          variant: 'success' 
+        });
         return;
       }
-      setApiError('Não foi possível enviar a solicitação de saque.');
-    } catch (err: unknown) {
+      
+      if (status === 202) {
+        onOpenChange(false);
+        queryClient.invalidateQueries({ queryKey: ['dashboard', merchantId] });
+        queryClient.invalidateQueries({ queryKey: ['withdrawals', merchantId] });
+        revalidateDashboard(merchantId);
+        toast({ 
+          title: 'Solicitação Recebida!', 
+          description: 'O banco está processando seu PIX. O status será atualizado em instantes no seu extrato.', 
+          variant: 'warning' 
+        });
+        return;
+      }
+    } catch (err: any) {
+      // Se for timeout do Axios
+      if (err.code === 'ECONNABORTED' || err.message?.includes('timeout')) {
+        onOpenChange(false);
+        queryClient.invalidateQueries({ queryKey: ['dashboard', merchantId] });
+        queryClient.invalidateQueries({ queryKey: ['withdrawals', merchantId] });
+        revalidateDashboard(merchantId);
+        toast({ 
+          title: 'Banco demorando a responder', 
+          description: 'O banco está demorando a responder. Verifique o status no seu extrato em instantes.', 
+          variant: 'warning' 
+        });
+        return;
+      }
+
+      // Se for erro de negócio (400 ou 422), NÃO fexamos o modal e mostramos a mensagem
+      const status = err.response?.status;
+      const backendMessage = err.response?.data?.message;
+      
+      if (status === 400 || status === 422) {
+        setApiError(backendMessage || 'Dados inválidos para o saque. Verifique sua chave Pix e o saldo.');
+        return;
+      }
+
+      // Outros erros (500, rede) usamos o friendlyMessage ou fallback
       const message =
-        typeof err === 'object' && err !== null && 'friendlyMessage' in err && typeof (err as { friendlyMessage?: unknown }).friendlyMessage === 'string'
-          ? (err as { friendlyMessage: string }).friendlyMessage
-          : 'Não foi possível enviar a solicitação de saque.';
+        err.friendlyMessage ||
+        'Não foi possível enviar a solicitação de saque no momento. Tente novamente em instantes.';
       setApiError(message);
     } finally {
       setIsSubmitting(false);
@@ -105,36 +150,13 @@ export function WithdrawModal({
           <DialogTitle>Solicitação de Saque</DialogTitle>
         </DialogHeader>
 
-        {isSuccess ? (
-          <div className="space-y-5">
-            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4">
-              <div className="text-sm font-bold text-emerald-900">Solicitação de saque enviada com sucesso!</div>
-              <div className="text-sm text-emerald-800 font-medium mt-1">
-                O valor cairá na sua conta em instantes.
-              </div>
-            </div>
-
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  toast({ title: 'Solicitação enviada', description: 'Saque em processamento.', variant: 'success' });
-                  onOpenChange(false);
-                }}
-                className="px-5 py-2.5 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-colors text-sm font-bold"
-              >
-                Fechar
-              </button>
-            </div>
-          </div>
-        ) : (
-          <form
-            className="space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSubmit();
-            }}
-          >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSubmit();
+          }}
+        >
             <div className="bg-muted/30 border border-border rounded-2xl p-4 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center border border-slate-100">
@@ -144,11 +166,15 @@ export function WithdrawModal({
                   <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Saldo Total</div>
                   <div className="text-sm font-bold text-slate-700">{formatCurrency(totalBalance)}</div>
                   <div className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-2">
-                    Saldo Disponível para Saque
+                    Saldo Disponível (Liberado)
                   </div>
-                  <div className="text-2xl font-bold text-slate-900 tracking-tight">{formatCurrency(availableBalance)}</div>
+                  <div className="text-2xl font-bold text-emerald-600 tracking-tight">{formatCurrency(availableBalance)}</div>
                 </div>
               </div>
+            </div>
+
+            <div className="flex items-center gap-2 px-1 text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+               <Info size={12} /> Somente o saldo liberado pode ser sacado agora.
             </div>
 
             {apiError && (
@@ -174,8 +200,13 @@ export function WithdrawModal({
                 )}
               />
               {touched && exceedsBalance && (
-                <div className="text-[11px] font-bold text-red-600">
-                  Você possui {formatCurrency(futureBalance)} de saldo futuro que ainda não está liberado para saque
+                <div className="bg-amber-50 border border-amber-100 rounded-xl p-3 space-y-1">
+                  <div className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                    <AlertTriangle size={14} className="text-amber-600" /> Valor indisponível para saque imediato
+                  </div>
+                  <div className="text-[10px] text-amber-800 font-medium leading-relaxed">
+                    Você possui {formatCurrency(futureBalance)} em saldo futuro. Este valor será liberado conforme os prazos de liquidação das suas vendas.
+                  </div>
                 </div>
               )}
               <div className="text-[11px] text-muted-foreground font-medium">
@@ -203,26 +234,32 @@ export function WithdrawModal({
               )}
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => onOpenChange(false)}
-                className="px-5 py-2.5 border border-input rounded-xl hover:bg-muted transition-colors text-sm font-bold"
-                disabled={isSubmitting}
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                disabled={!canSubmit}
-                className="px-5 py-2.5 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-colors text-sm font-bold disabled:opacity-50 inline-flex items-center gap-2"
-              >
-                {isSubmitting && <Loader2 size={16} className="animate-spin" />}
-                {isSubmitting ? 'Enviando...' : 'Confirmar Saque'}
-              </button>
+            <div className="flex flex-col items-center gap-2 pt-2 w-full">
+              <div className="flex justify-end gap-2 w-full">
+                <button 
+                  type="button"
+                  onClick={() => onOpenChange(false)}
+                  className="px-5 py-2.5 border border-input rounded-xl hover:bg-muted transition-colors text-sm font-bold"
+                  disabled={isSubmitting}
+                >
+                  Cancelar
+                </button>
+                <button 
+                  type="submit"
+                  disabled={!canSubmit}
+                  className="px-5 py-2.5 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-colors text-sm font-bold disabled:opacity-50 inline-flex items-center gap-2"
+                >
+                  {isSubmitting && <Loader2 size={16} className="animate-spin" />}
+                  {isSubmitting ? 'Enviando...' : 'Confirmar Saque'}
+                </button>
+              </div>
+              {isSubmitting && (
+                <span className="text-[10px] font-bold text-amber-600 uppercase tracking-tight animate-pulse text-center">
+                  Reservando seu saldo e comunicando com o banco...
+                </span>
+              )}
             </div>
           </form>
-        )}
       </DialogContent>
     </Dialog>
   );

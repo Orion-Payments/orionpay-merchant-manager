@@ -41,15 +41,29 @@ function createCorrelationId() {
 
 api.interceptors.request.use((config) => {
   const correlationId = createCorrelationId();
-  config.headers['X-Correlation-ID'] = correlationId;
-  config.headers['X-Requested-With'] = 'XMLHttpRequest';
+  
+  if (config.headers && typeof config.headers.set === 'function') {
+    config.headers.set('X-Correlation-ID', correlationId);
+    config.headers.set('X-Requested-With', 'XMLHttpRequest');
+  } else {
+    config.headers = config.headers || {};
+    config.headers['X-Correlation-ID'] = correlationId;
+    config.headers['X-Requested-With'] = 'XMLHttpRequest';
+  }
 
   if (typeof window !== 'undefined') {
     try {
       const token = localStorage.getItem(ACCESS_TOKEN_KEY);
       const type = localStorage.getItem(TOKEN_TYPE_KEY) ?? 'Bearer';
-      if (token && !config.headers['Authorization']) {
-        config.headers['Authorization'] = `${type} ${token}`;
+      if (token) {
+        const authValue = `${type} ${token}`;
+        if (config.headers && typeof config.headers.set === 'function') {
+          config.headers.set('Authorization', authValue);
+        } else {
+          config.headers = config.headers || {};
+          config.headers['Authorization'] = authValue;
+          config.headers.Authorization = authValue;
+        }
       }
     } catch {}
   }
@@ -105,7 +119,8 @@ api.interceptors.response.use(
         const atLogin = window.location.pathname === '/' || window.location.pathname.startsWith('/login');
         if (!atLogin) {
           const next = encodeURIComponent(window.location.pathname + window.location.search);
-          window.location.assign(`/?next=${next}`);
+          console.warn('Intercepted 401 loop prevented. Redirect disabled temporarily:', `/?next=${next}`);
+          // window.location.assign(`/?next=${next}`);
         }
         return Promise.reject(error);
       }
@@ -159,10 +174,19 @@ api.interceptors.response.use(
 
       const newToken = await refreshPromise!;
       if (newToken) {
-        original.headers = original.headers ?? {};
         const type = localStorage.getItem(TOKEN_TYPE_KEY) ?? 'Bearer';
-        (original.headers as Record<string, string>)['Authorization'] = `${type} ${newToken}`;
-        return axios(original);
+        const authValue = `${type} ${newToken}`;
+        
+        if (original.headers && typeof original.headers.set === 'function') {
+          original.headers.set('Authorization', authValue);
+        } else {
+          original.headers = {
+            ...(original.headers as any),
+            Authorization: authValue
+          };
+        }
+        
+        return api(original);
       } else {
         try {
           sessionStorage.setItem('auth:reason', 'unauthenticated');
@@ -170,7 +194,8 @@ api.interceptors.response.use(
         const atLogin = window.location.pathname === '/' || window.location.pathname.startsWith('/login');
         if (!atLogin) {
           const next = encodeURIComponent(window.location.pathname + window.location.search);
-          window.location.assign(`/?next=${next}`);
+          console.warn('Intercepted token loss prevented. Redirect disabled temporarily:', `/?next=${next}`);
+          // window.location.assign(`/?next=${next}`);
         }
         return Promise.reject(error);
       }

@@ -12,6 +12,7 @@ import type { TransactionStatementItem } from '@/services/transaction-service';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { useQueryClient } from '@tanstack/react-query';
 
 interface TransactionStatementTableProps {
   transactions: TransactionStatementItem[];
@@ -127,7 +128,7 @@ const formatDateTime = (value: unknown) => {
 };
 
 const statusUI: Record<
-  'CAPTURED' | 'AUTHORIZED' | 'DENIED' | 'REFUNDED' | 'FAILED' | 'UNKNOWN',
+  'CAPTURED' | 'AUTHORIZED' | 'DENIED' | 'REFUNDED' | 'FAILED' | 'REVERSED' | 'UNKNOWN',
   { label: string; className: string; Icon: React.ComponentType<{ size?: number }> }
 > = {
   CAPTURED: {
@@ -155,6 +156,11 @@ const statusUI: Record<
     className: 'bg-gray-100 text-gray-800 border-gray-200',
     Icon: XCircle,
   },
+  REVERSED: {
+    label: 'Cancelado',
+    className: 'bg-rose-100 text-rose-800 border-rose-200',
+    Icon: XCircle,
+  },
   UNKNOWN: {
     label: 'Indefinido',
     className: 'bg-gray-100 text-gray-800 border-gray-200',
@@ -168,6 +174,7 @@ function normalizeStatus(status: string): keyof typeof statusUI {
   if (s.includes('CAPTURED') || s.includes('CAPTURADO') || s.includes('APPROVED')) return 'CAPTURED';
   if (s.includes('AUTHORIZED') || s.includes('AUTORIZADO')) return 'AUTHORIZED';
   if (s.includes('DENIED') || s.includes('NEGADO') || s.includes('REJECTED')) return 'DENIED';
+  if (s.includes('REVERSED') || s.includes('REVERTIDO') || s.includes('CANCELADO')) return 'REVERSED';
   if (s.includes('REFUNDED') || s.includes('ESTORNADO')) return 'REFUNDED';
   if (s.includes('FAILED') || s.includes('FALHA') || s.includes('ERROR')) return 'FAILED';
 
@@ -228,6 +235,7 @@ function TransactionIdCell({ tx }: { tx: TransactionStatementItem }) {
 
 function TransactionRowActions({ tx }: { tx: TransactionStatementItem }) {
   const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const [isEmailOpen, setIsEmailOpen] = useState(false);
   const [isRefundOpen, setIsRefundOpen] = useState(false);
@@ -235,6 +243,8 @@ function TransactionRowActions({ tx }: { tx: TransactionStatementItem }) {
   const [emailTouched, setEmailTouched] = useState(false);
   const [emailApiError, setEmailApiError] = useState<string | undefined>(undefined);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [justification, setJustification] = useState('');
+  const [justificationTouched, setJustificationTouched] = useState(false);
   const [isRefunding, setIsRefunding] = useState(false);
 
   const prettyJson = useMemo(() => JSON.stringify(tx, null, 2), [tx]);
@@ -290,17 +300,46 @@ function TransactionRowActions({ tx }: { tx: TransactionStatementItem }) {
   };
 
   const handleRefund = async () => {
+    setJustificationTouched(true);
+    if (!justification.trim() || justification.trim().length < 5) return;
+
     setIsRefunding(true);
     try {
-      await TransactionService.requestRefund(tx.id);
-      toast({ title: 'Estorno solicitado', description: 'A solicitação foi enviada para processamento.', variant: 'success' });
+      await TransactionService.requestRefund(tx.id, justification.trim());
+      
+      toast({ 
+        title: 'Estorno realizado', 
+        description: 'Estorno realizado com sucesso! O valor foi debitado do seu saldo.', 
+        variant: 'success' 
+      });
+      
       setIsRefundOpen(false);
+      setJustification('');
+      setJustificationTouched(false);
+
+      // Invalidação de Cache para re-sync automágico
+      queryClient.invalidateQueries({ queryKey: ['transaction-statement', merchantId] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard-data', merchantId] });
+      
     } catch (err: unknown) {
-      const message =
-        typeof err === 'object' && err !== null && 'friendlyMessage' in err && typeof (err as { friendlyMessage?: unknown }).friendlyMessage === 'string'
-          ? (err as { friendlyMessage: string }).friendlyMessage
-          : 'Não foi possível solicitar o estorno.';
-      toast({ title: 'Falha no estorno', description: message, variant: 'destructive' });
+      const status =
+        typeof err === 'object' && err !== null && 'response' in err && typeof (err as any).response === 'object'
+          ? (err as any).response?.status
+          : undefined;
+
+      if (status === 400 || status === 422) {
+        toast({ 
+          title: 'Saldo insuficiente', 
+          description: 'Erro: Você não possui saldo disponível suficiente para realizar este estorno.', 
+          variant: 'destructive' 
+        });
+      } else {
+        const message =
+          typeof err === 'object' && err !== null && 'friendlyMessage' in err && typeof (err as { friendlyMessage?: unknown }).friendlyMessage === 'string'
+            ? (err as { friendlyMessage: string }).friendlyMessage
+            : 'Não foi possível solicitar o estorno.';
+        toast({ title: 'Falha no estorno', description: message, variant: 'destructive' });
+      }
     } finally {
       setIsRefunding(false);
     }
@@ -452,19 +491,76 @@ function TransactionRowActions({ tx }: { tx: TransactionStatementItem }) {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog open={isRefundOpen} onOpenChange={setIsRefundOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Confirmar solicitação de estorno?</AlertDialogTitle>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction onClick={handleRefund} disabled={isRefunding} className="bg-red-600 hover:bg-red-700">
-              Solicitar Estorno
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <Dialog open={isRefundOpen} onOpenChange={setIsRefundOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>Solicitar Estorno de Venda</DialogTitle>
+          </DialogHeader>
+
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleRefund();
+            }}
+          >
+            <div className="bg-rose-50 border border-rose-100 p-4 rounded-xl space-y-2">
+              <h4 className="text-sm font-bold text-rose-900">Atenção: Ação irreversível</h4>
+              <p className="text-xs text-rose-700 leading-relaxed">
+                Ao confirmar, o valor de <strong>R$ {tx.amount.toFixed(2)}</strong> será devolvido ao portador do cartão.
+                O saldo da sua conta será debitado imediatamente para cobrir este estorno.
+              </p>
+              <div className="mt-2 bg-white/50 p-2 rounded-lg text-[12px] font-mono text-rose-800 space-y-1">
+                <div><strong>Data da Venda:</strong> {formatDateTime(tx.createdAt)}</div>
+                <div><strong>Valor Original:</strong> R$ {tx.amount.toFixed(2)}</div>
+                <div><strong>ID da Venda:</strong> {tx.externalId || tx.id}</div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-muted-foreground uppercase tracking-widest">Justificativa do Estorno *</label>
+              <textarea
+                value={justification}
+                onChange={(e) => {
+                  setJustification(e.target.value);
+                  setJustificationTouched(true);
+                }}
+                placeholder="Ex: Produto com defeito devolvido pelo cliente."
+                rows={3}
+                disabled={isRefunding}
+                className={cn(
+                  "w-full px-4 py-3 bg-muted/40 border rounded-xl focus:outline-none focus:ring-2 transition-all text-sm resize-none disabled:opacity-60",
+                  justificationTouched && justification.trim().length < 5
+                    ? "border-red-300 focus:ring-red-500/20"
+                    : "border-input focus:ring-rose-500/20"
+                )}
+              />
+              {justificationTouched && justification.trim().length < 5 && (
+                <div className="text-[11px] font-bold text-red-600">A justificativa deve ter pelo menos 5 caracteres.</div>
+              )}
+            </div>
+
+            <div className="flex gap-2 justify-end pt-2">
+              <button
+                type="button"
+                onClick={() => setIsRefundOpen(false)}
+                className="px-4 py-2 border border-input rounded-xl hover:bg-muted transition-colors text-sm font-bold"
+                disabled={isRefunding}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={!justification.trim() || justification.trim().length < 5 || isRefunding}
+                className="px-4 py-2 bg-rose-600 text-white rounded-xl hover:bg-rose-700 transition-colors text-sm font-bold disabled:opacity-50 inline-flex items-center gap-2"
+              >
+                {isRefunding && <Loader2 size={16} className="animate-spin" />}
+                {isRefunding ? 'Processando...' : 'Confirmar Estorno'}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

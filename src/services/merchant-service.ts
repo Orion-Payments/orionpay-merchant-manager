@@ -13,6 +13,16 @@ const publicApi = axios.create({
   },
 });
 
+publicApi.interceptors.request.use((config) => {
+  const rand = () => Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+  const id = `${rand()}-${rand().slice(0, 4)}-4${rand().slice(0, 3)}-a${rand().slice(0, 3)}-${rand()}${rand().slice(0, 4)}`;
+  config.headers['X-Correlation-ID'] = id;
+  if (config.method?.toUpperCase() === 'POST' && !config.headers['X-Idempotency-Key']) {
+    config.headers['X-Idempotency-Key'] = id;
+  }
+  return config;
+});
+
 publicApi.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -262,15 +272,15 @@ const normalizeBrandDistribution = (raw: unknown): BrandDistributionItem[] => {
 };
 
 const normalizeDashboardSummary = (raw: unknown): DashboardSummaryResponse => {
-  const tpv = toNumber(pickFirst<unknown>(raw, ['totalTpv', 'total_tpv', 'tpv', 'tpv_value']));
+  const tpv = toNumber(pickFirst<unknown>(raw, ['totalTpv', 'total_tpv', 'tpv', 'tpv_value', 'totalVolume']));
   const netRevenue = toNumber(pickFirst<unknown>(raw, [
-    'totalNetRevenue', 'total_net_revenue', 'netRevenue', 'net_revenue', 'net', 'netRevenueAmount', 'receitaLiquida'
+    'totalNetRevenue', 'total_net_revenue', 'netRevenue', 'net_revenue', 'net', 'netRevenueAmount', 'receitaLiquida', 'totalNet'
   ]));
   const approvalRate = toNumber(pickFirst<unknown>(raw, ['approvalRate', 'approval_rate', 'approval', 'taxaAprovacao']));
   const activeTerminals = toNumber(pickFirst<unknown>(raw, ['activeTerminals', 'active_terminals', 'terminaisAtivos']));
   const availableBalance = toNumber(pickFirst<unknown>(raw, ['availableBalance', 'available_balance', 'balance', 'saldoDisponivel']));
   const futureReceivables = toNumber(
-    pickFirst<unknown>(raw, ['futureReceivables', 'future_receivables', 'recebiveis', 'pendingReceivables'])
+    pickFirst<unknown>(raw, ['totalGrossToAnticipate', 'totalNetToReceive', 'futureReceivables', 'future_receivables', 'recebiveis', 'pendingReceivables', 'totalAnticipation'])
   );
   const averageTicket = toNumber(pickFirst<unknown>(raw, [
     'ticketMedia', 'ticket_media', 'averageTicket', 'average_ticket', 'ticketMedio'
@@ -281,29 +291,60 @@ const normalizeDashboardSummary = (raw: unknown): DashboardSummaryResponse => {
   const brandDistribution = normalizeBrandDistribution(raw);
 
   // Extract percentualComparison
-  const percentObj = pickFirst<Record<string, unknown>>(raw, ['percentualComparison', 'percentual_comparison']) || {};
+  const percentObj = (pickFirst<Record<string, unknown>>(raw, ['percentualComparison', 'percentual_comparison']) || {}) as Record<string, any>;
   
-  // Fallbacks mockados baseados em exigências de UI ("vinda do backend")
-  const trendTpvObj = pickFirst<any>(raw, ['trendTpv', 'trend_tpv']);
+  // TPV Trend
+  const tpvComparison = percentObj.tpvComparison ?? percentObj.tpvVariation;
   const trendTpv = {
-    value: percentObj.tpvVariation !== undefined ? Number(percentObj.tpvVariation) : (trendTpvObj?.value ? Number(trendTpvObj.value) : 12.5),
-    isPositive: percentObj.tpvVariation !== undefined ? Number(percentObj.tpvVariation) >= 0 : (trendTpvObj?.isPositive !== undefined ? Boolean(trendTpvObj.isPositive) : true),
+    value: Math.abs(toNumber(tpvComparison ?? 0)),
+    isPositive: toNumber(tpvComparison ?? 0) >= 0,
   };
 
-  const trendNetRevenueObj = pickFirst<any>(raw, ['trendNetRevenue', 'trend_net_revenue']);
+  // Net Revenue Trend
+  const netRevenueComparison = percentObj.netRevenueComparison ?? percentObj.netRevenueVariation;
   const trendNetRevenue = {
-    value: trendNetRevenueObj?.value ? Number(trendNetRevenueObj.value) : 8.2,
-    isPositive: trendNetRevenueObj?.isPositive !== undefined ? Boolean(trendNetRevenueObj.isPositive) : true,
+    value: Math.abs(toNumber(netRevenueComparison ?? 0)),
+    isPositive: toNumber(netRevenueComparison ?? 0) >= 0,
   };
 
-  const trendAverageTicketObj = pickFirst<any>(raw, ['trendAverageTicket', 'trend_average_ticket']);
+  // Average Ticket Trend
+  const ticketMediaComparison = percentObj.ticketMediaComparison ?? percentObj.ticketMediaVariation;
   const trendAverageTicket = {
-    value: trendAverageTicketObj?.value ? Number(trendAverageTicketObj.value) : 3.5,
-    isPositive: trendAverageTicketObj?.isPositive !== undefined ? Boolean(trendAverageTicketObj.isPositive) : false,
+    value: Math.abs(toNumber(ticketMediaComparison ?? 0)),
+    isPositive: toNumber(ticketMediaComparison ?? 0) >= 0,
   };
 
-  const historicalAverageTicket = toNumber(pickFirst<unknown>(raw, ['historicalAverageTicket', 'historical_average_ticket'])) || (averageTicket * 1.3);
+  const countTransactionsComparison = percentObj.countTransactionsComparison ?? percentObj.countTransactionsVariation;
+  const trendApprovedTransactions = {
+    value: Math.abs(toNumber(countTransactionsComparison ?? 0)),
+    isPositive: toNumber(countTransactionsComparison ?? 0) >= 0,
+  };
 
+  const historicalAverageTicket = toNumber(pickFirst<unknown>(raw, ['historicalAverageTicket', 'historical_average_ticket'])) || (averageTicket);
+
+  const pendingWithdrawalRaw = pickFirst<any>(raw, ['pendingWithdrawal', 'pending_withdrawal']);
+  const pendingWithdrawal = pendingWithdrawalRaw ? {
+    id: toString(pendingWithdrawalRaw.id),
+    amount: toNumber(pendingWithdrawalRaw.amount),
+    status: toString(pendingWithdrawalRaw.status) as any,
+    pixKey: toString(pendingWithdrawalRaw.pixKey),
+    createdAt: toString(pendingWithdrawalRaw.createdAt),
+    updatedAt: toString(pendingWithdrawalRaw.updatedAt),
+  } : undefined;
+
+  const withdrawalHistoryRaw = (
+    pickFirst<any[]>(raw, ['withdrawalHistory', 'withdrawal_history', 'withdrawals']) || 
+    []
+  );
+
+  const withdrawalHistory = withdrawalHistoryRaw.map(w => ({
+    id: toString(w.id || w.payoutId || ''),
+    amount: toNumber(w.amount || 0),
+    status: toString(w.status || 'PENDING') as any,
+    pixKey: toString(w.pixKey || w.pix_key || w.destination || ''),
+    createdAt: toString(w.createdAt || w.created_at || new Date().toISOString()),
+    updatedAt: toString(w.updatedAt || w.updated_at || new Date().toISOString()),
+  }));
 
   return {
     tpv,
@@ -318,9 +359,12 @@ const normalizeDashboardSummary = (raw: unknown): DashboardSummaryResponse => {
     trendTpv,
     trendNetRevenue,
     trendAverageTicket,
+    trendApprovedTransactions,
     historicalAverageTicket,
     salesTrend,
     brandDistribution,
+    pendingWithdrawal,
+    withdrawalHistory,
   };
 };
 
@@ -340,9 +384,12 @@ export interface DashboardSummaryResponse {
   trendTpv: { value: number; isPositive: boolean };
   trendNetRevenue: { value: number; isPositive: boolean };
   trendAverageTicket: { value: number; isPositive: boolean };
+  trendApprovedTransactions: { value: number; isPositive: boolean };
   historicalAverageTicket: number;
   salesTrend: SalesTrendItem[];
   brandDistribution: BrandDistributionItem[];
+  pendingWithdrawal?: import('@/types').Withdrawal;
+  withdrawalHistory: import('@/types').Withdrawal[];
 }
 
 export interface SalesTrendItem {

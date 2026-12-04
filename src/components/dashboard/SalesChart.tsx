@@ -21,8 +21,7 @@ interface SalesChartProps {
 const formatCurrency = (value: number) => {
   return new Intl.NumberFormat('pt-BR', { 
     style: 'currency', 
-    currency: 'BRL',
-    maximumFractionDigits: 0 
+    currency: 'BRL'
   }).format(value);
 };
 

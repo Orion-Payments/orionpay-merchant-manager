@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { AuthService } from '@/services/auth-service';
+import { MerchantService } from '@/services/merchant-service';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { 
   User, 
@@ -73,6 +75,42 @@ export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
   const [isSaving, setIsSaving] = useState(false);
   const { toast } = useToast();
+
+  const [merchantName, setMerchantName] = useState('Orion Enterprise');
+  const [merchantEmail, setMerchantEmail] = useState('contato@orionpay.com.br');
+  const [merchantDoc, setMerchantDoc] = useState('***.***.***-**');
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const name = AuthService.getMerchantName() || localStorage.getItem('auth:merchantName');
+    if (name) setMerchantName(name);
+    
+    const mid = AuthService.getMerchantId();
+    if (mid) {
+      MerchantService.getMerchantProfile(mid)
+        .then(profile => {
+          if (profile?.name) setMerchantName(profile.name);
+        })
+        .catch(() => {});
+    }
+    
+    AuthService.me()
+      .then((data: any) => {
+        if (data) {
+          const user = data.user || data;
+          if (user.email) setMerchantEmail(user.email);
+          if (user.name) setMerchantName(user.name);
+          const doc = data.document || data.merchant?.document || user.document || data.merchantId || mid;
+          if (doc) setMerchantDoc(doc);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const initials = merchantName
+    ? merchantName.split(/\s+/).filter(Boolean).slice(0, 2).map((n) => n[0]).join('').toUpperCase()
+    : 'OE';
 
   const [isSupportOpen, setIsSupportOpen] = useState(false);
   const [supportForm, setSupportForm] = useState({
@@ -259,12 +297,12 @@ export default function SettingsPage() {
               {activeTab === 'profile' && (
                 <div className="p-8 space-y-8 animate-in fade-in slide-in-from-bottom-2 duration-300">
                   <div className="flex items-center gap-6">
-                    <div className="w-20 h-20 rounded-full bg-primary flex items-center justify-center text-primary-foreground text-2xl font-bold">
-                      OE
+                    <div className="w-20 h-20 rounded-full bg-primary flex items-center justify-center text-primary-foreground text-2xl font-bold shadow-md">
+                      {initials}
                     </div>
                     <div>
-                      <h3 className="text-lg font-bold text-primary">Orion Enterprise Admin</h3>
-                      <p className="text-sm text-muted-foreground">admin@orionpay.com.br</p>
+                      <h3 className="text-lg font-bold text-primary">{merchantName}</h3>
+                      <p className="text-sm text-muted-foreground">{merchantEmail}</p>
                       <button className="mt-2 text-xs font-bold text-accent hover:underline">Alterar Foto de Perfil</button>
                     </div>
                   </div>
@@ -274,7 +312,11 @@ export default function SettingsPage() {
                       <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Nome Completo</label>
                       <input 
                         type="text" 
-                        defaultValue="Orion Enterprise Admin"
+                        value={merchantName}
+                        onChange={(e) => {
+                          setMerchantName(e.target.value);
+                          setHasChanges(true);
+                        }}
                         className="w-full px-4 py-2 bg-muted/50 border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-sm"
                       />
                     </div>
@@ -282,7 +324,11 @@ export default function SettingsPage() {
                       <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">E-mail</label>
                       <input 
                         type="email" 
-                        defaultValue="admin@orionpay.com.br"
+                        value={merchantEmail}
+                        onChange={(e) => {
+                          setMerchantEmail(e.target.value);
+                          setHasChanges(true);
+                        }}
                         className="w-full px-4 py-2 bg-muted/50 border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-sm"
                       />
                     </div>
@@ -319,16 +365,16 @@ export default function SettingsPage() {
                       <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Razão Social</label>
                       <input 
                         readOnly
-                        defaultValue="ORION PAY TECNOLOGIA LTDA"
-                        className="w-full px-4 py-2 bg-muted/30 border border-input rounded-lg text-sm text-muted-foreground cursor-not-allowed"
+                        value={merchantName}
+                        className="w-full px-4 py-2 bg-muted/30 border border-input rounded-lg text-sm text-muted-foreground cursor-not-allowed font-medium"
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">CNPJ</label>
+                      <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">CNPJ / CPF</label>
                       <input 
                         readOnly
-                        defaultValue="12.345.678/0001-90"
-                        className="w-full px-4 py-2 bg-muted/30 border border-input rounded-lg text-sm text-muted-foreground cursor-not-allowed"
+                        value={merchantDoc}
+                        className="w-full px-4 py-2 bg-muted/30 border border-input rounded-lg text-sm text-muted-foreground cursor-not-allowed font-medium"
                       />
                     </div>
                   </div>

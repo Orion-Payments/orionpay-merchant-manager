@@ -23,6 +23,11 @@ import { WithdrawModal } from '@/components/dashboard/WithdrawModal';
 import { AuthService } from '@/services/auth-service';
 
 export default function DashboardPage() {
+  const [isMounted, setIsMounted] = useState(false);
+  
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
   const initialMerchantId =
     typeof window === 'undefined'
       ? ''
@@ -42,19 +47,22 @@ export default function DashboardPage() {
     AuthService.me()
       .then((data) => {
         setMerchantResolveError(null);
-        const id =
-          typeof data === 'object' && data !== null
-            ? typeof (data as { merchantId?: unknown }).merchantId === 'string'
-              ? (data as { merchantId: string }).merchantId
-              : typeof (data as { merchant_id?: unknown }).merchant_id === 'string'
-                ? (data as { merchant_id: string }).merchant_id
-                : ''
-            : '';
-        if (id) {
-          try {
-            localStorage.setItem('auth:merchantId', id);
-          } catch {}
-          setMerchantId(id);
+        if (typeof data === 'object' && data !== null) {
+          const rec = data as Record<string, any>;
+          const id = 
+            rec.merchantId || 
+            rec.merchant_id || 
+            rec.merchant?.id || 
+            rec.user?.merchantId || 
+            rec.user?.merchant_id || 
+            '';
+            
+          if (id && typeof id === 'string') {
+            try {
+              localStorage.setItem('auth:merchantId', id);
+            } catch {}
+            setMerchantId(id);
+          }
         }
       })
       .catch((err: unknown) => {
@@ -101,6 +109,10 @@ export default function DashboardPage() {
   const animatedFutureReceivables = useAnimatedNumber(data?.futureReceivables ?? 0);
   const [isWithdrawOpen, setIsWithdrawOpen] = useState(false);
 
+  if (!isMounted) {
+    return null; // Avoid hydration mismatch on first render
+  }
+
   if (!merchantIdResolved) {
     return (
       <MainLayout>
@@ -115,27 +127,37 @@ export default function DashboardPage() {
     const hasAccessToken = typeof window !== 'undefined' ? !!AuthService.getAccessToken() : false;
     return (
       <MainLayout>
-        <div className="flex flex-col items-center justify-center min-h-[400px] space-y-3">
-          <h2 className="text-xl font-bold text-slate-900">Sessão incompleta</h2>
-          <p className="text-slate-500 text-sm">Não foi possível identificar o merchantId para carregar o dashboard.</p>
+        <div className="flex flex-col items-center justify-center min-h-[400px] space-y-4 text-center px-4">
+          <div className="w-16 h-16 bg-amber-50 rounded-full flex items-center justify-center text-amber-500 mb-2">
+            <AlertTriangle size={32} />
+          </div>
+          <h2 className="text-2xl font-bold text-slate-900">Acesso Restrito</h2>
+          <p className="text-slate-600 text-sm max-w-md">
+            Não foi possível identificar o <strong>merchantId</strong> para carregar o dashboard.
+          </p>
+          <p className="text-slate-500 text-sm max-w-md bg-slate-50 p-4 rounded-xl border border-slate-100">
+            Isso geralmente ocorre porque sua conta tem perfil administrativo e acesso permitido <strong>apenas ao BackOffice</strong>.
+          </p>
           {merchantResolveError && (
             <div className="text-xs font-medium text-red-600 bg-red-50 border border-red-100 px-3 py-2 rounded-lg">
               {merchantResolveError}
             </div>
           )}
           <div className="text-[11px] font-medium text-slate-400">accessToken: {hasAccessToken ? 'presente' : 'ausente'}</div>
-          <button
-            type="button"
-            onClick={() => {
-              try {
-                sessionStorage.setItem('auth:reason', 'unauthenticated');
-              } catch {}
-              window.location.assign('/?reason=unauthenticated&next=%2Fdashboard');
-            }}
-            className="px-6 py-2 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800 transition-colors"
-          >
-            Ir para login
-          </button>
+          <div className="flex gap-4 mt-2">
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  sessionStorage.setItem('auth:reason', 'unauthenticated');
+                } catch {}
+                window.location.assign('/?reason=unauthenticated&next=%2Fdashboard');
+              }}
+              className="px-6 py-2 bg-slate-900 text-white rounded-xl font-bold text-sm hover:bg-slate-800 transition-colors"
+            >
+              Ir para login
+            </button>
+          </div>
         </div>
       </MainLayout>
     );
