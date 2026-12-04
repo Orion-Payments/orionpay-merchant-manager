@@ -104,13 +104,18 @@ const forward = async (req: NextRequest, pathParts: string[]) => {
   const headers: Record<string, string> = {};
   const contentType = req.headers.get('content-type');
   if (contentType) headers['content-type'] = contentType;
-  const cookie = req.headers.get('cookie');
-  if (cookie) headers.cookie = cookie;
+  
+  // NUNCA encaminhar cookies no proxy para evitar conflitos de sessão no ambiente localhost
   const auth = req.headers.get('authorization');
-  if (auth) headers.authorization = auth;
+  if (auth) headers['Authorization'] = auth;
+  
   const correlation = req.headers.get('x-correlation-id');
-  if (correlation) headers['x-correlation-id'] = correlation;
-  headers['x-requested-with'] = 'XMLHttpRequest';
+  if (correlation) headers['X-Correlation-ID'] = correlation;
+  
+  const idempotencyKey = req.headers.get('x-idempotency-key');
+  if (idempotencyKey) headers['X-Idempotency-Key'] = idempotencyKey;
+
+  headers['X-Requested-With'] = 'XMLHttpRequest';
 
   const method = req.method.toUpperCase();
   const body =
@@ -123,6 +128,14 @@ const forward = async (req: NextRequest, pathParts: string[]) => {
   });
 
   const resBody = await upstream.arrayBuffer();
+  if (upstream.status === 400 || upstream.status >= 500) {
+    const fs = require('fs');
+    try {
+      const errStr = Buffer.from(resBody).toString('utf-8');
+      fs.appendFileSync('proxy-error.log', `[${new Date().toISOString()}] ${target} ${upstream.status} - ${errStr}\n`);
+    } catch (e) {}
+  }
+  
   const res = new NextResponse(resBody, {
     status: upstream.status,
     headers: {

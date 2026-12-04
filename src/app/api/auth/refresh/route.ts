@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 
 const backendApiV1 =
   process.env.NEXT_PUBLIC_API_URL ??
@@ -10,7 +11,12 @@ export async function POST(req: NextRequest) {
   const { refreshToken } = (await req.json()) as { refreshToken: string };
   const upstream = await fetch(`${backendAuth}/refresh`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+    headers: { 
+      'Content-Type': 'application/json', 
+      'X-Requested-With': 'XMLHttpRequest',
+      'X-Idempotency-Key': req.headers.get('x-idempotency-key') ?? crypto.randomUUID(),
+      'X-Correlation-ID': req.headers.get('x-correlation-id') ?? crypto.randomUUID(),
+    },
     body: JSON.stringify({ refreshToken }),
   });
   const body = await upstream.arrayBuffer();

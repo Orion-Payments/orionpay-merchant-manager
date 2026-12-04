@@ -25,7 +25,7 @@ ToastViewport.displayName = ToastPrimitives.Viewport.displayName;
 const Toast = React.forwardRef<
   React.ElementRef<typeof ToastPrimitives.Root>,
   React.ComponentPropsWithoutRef<typeof ToastPrimitives.Root> & {
-    variant?: 'default' | 'success' | 'destructive' | 'info';
+    variant?: 'default' | 'success' | 'destructive' | 'info' | 'warning';
   }
 >(({ className, variant = 'default', ...props }, ref) => {
   return (
@@ -37,6 +37,7 @@ const Toast = React.forwardRef<
         variant === 'success' && 'bg-emerald-50 border-emerald-200 text-emerald-900 shadow-emerald-500/5',
         variant === 'destructive' && 'bg-white border-red-100 text-red-900',
         variant === 'info' && 'bg-white border-blue-100 text-blue-900',
+        variant === 'warning' && 'bg-amber-50 border-amber-200 text-amber-900 shadow-amber-500/5',
         className
       )}
       {...props}

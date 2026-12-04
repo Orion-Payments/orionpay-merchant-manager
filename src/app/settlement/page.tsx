@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { Settlement } from '@/types';
 import { AuthService } from '@/services/auth-service';
-import { format, addMonths, subMonths, parseISO } from 'date-fns';
+import { format, startOfMonth, endOfMonth, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { 
@@ -281,9 +281,54 @@ const DisputeModal = ({ settlement, onClose, onSuccess }: DisputeModalProps) => 
   );
 };
 
+const DailyCard = ({
+  date,
+  daySummary,
+  formatCurrency,
+}: {
+  date: string;
+  daySummary: any;
+  formatCurrency: (v: number) => string;
+}) => {
+  return (
+    <div className="bg-card border border-border rounded-xl shadow-sm text-left mb-4 overflow-hidden">
+      <div className="w-full flex flex-col sm:flex-row items-start sm:items-center justify-between p-5 bg-card gap-4">
+        <div className="flex items-center gap-4">
+          <div className="w-12 h-12 bg-muted/50 rounded-xl flex flex-col items-center justify-center border border-border shadow-sm flex-shrink-0">
+            <span className="text-[10px] font-bold text-muted-foreground uppercase">{format(parseISO(date), 'MMM', { locale: ptBR })}</span>
+            <span className="text-sm font-bold text-primary">{format(parseISO(date), 'dd')}</span>
+          </div>
+          <div className="flex flex-col text-left">
+            <span className="text-sm font-bold text-primary capitalize">{format(parseISO(date), "EEEE, dd 'de' MMMM", { locale: ptBR })}</span>
+            <span className="text-xs text-muted-foreground font-medium">{daySummary.transactionCount} lançamento(s)</span>
+            <div className="flex gap-1 mt-1 flex-wrap">
+               {(daySummary.status_summary || []).map((st: string) => (
+                  <span key={st} className="text-[9px] px-1.5 py-0.5 rounded bg-muted font-bold text-muted-foreground uppercase">{st}</span>
+               ))}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center justify-between w-full sm:w-auto gap-6 mt-2 sm:mt-0">
+          <div className="flex border-r border-border pr-6 flex-col text-left sm:text-right">
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Bruto do Dia</span>
+            <span className="text-sm font-medium text-slate-500">{formatCurrency(daySummary.total_gross)}</span>
+          </div>
+          <div className="flex flex-col text-left sm:text-right">
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Líquido do Dia</span>
+            <span className="text-lg font-bold text-primary">{formatCurrency(daySummary.total_net)}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+
 export default function SettlementPage() {
   const queryClient = useQueryClient();
-  const [currentMonth, setCurrentMonth] = useState(new Date(2026, 3, 1));
+  const [startDate, setStartDate] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
+  const [endDate, setEndDate] = useState(format(endOfMonth(new Date()), 'yyyy-MM-dd'));
+  const [statusFilter, setStatusFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [page, setPage] = useState(0);
   const pageSize = 10;
@@ -296,22 +341,44 @@ export default function SettlementPage() {
   const merchantId = AuthService.getMerchantId();
 
   const { data, isLoading } = useQuery({
-    queryKey: ['agenda', format(currentMonth, 'M'), format(currentMonth, 'yyyy'), merchantId, page],
+    queryKey: ['agenda', startDate, endDate, statusFilter, merchantId, page],
     queryFn: async () => {
       if (!merchantId) return { items: [], summary: { totalGrossAmount: 0, totalCommittedAmount: 0, totalAvailableAmount: 0 }, totalPages: 0, totalElements: 0 };
-      const response = await api.get(`/merchants/${merchantId}/agenda`, { params: { year: format(currentMonth, 'yyyy'), month: format(currentMonth, 'M'), page, size: pageSize } });
-      const items = (response.data.items || []).map((item: any) => ({
-        id: item.idExt,
-        transaction_id: item.idExt,
-        settlement_date: item.settlementDate,
-        amount_gross: item.grossAmount,
-        amount_net: item.netAmount,
-        fee_mdr: item.mdrAmount,
-        status: item.status === 'PAGO' ? 'PAID' : item.status === 'AGENDADO' ? 'SCHEDULED' : item.status,
-        ownership_status: item.titularidade === 'DISPONÍVEL' ? 'AVAILABLE' : 'LINKED_TO_GUARANTEE',
-        bank_name: item.cardBrand || 'Card'
-      })) as Settlement[];
-      return { items, summary: response.data.summary, totalPages: response.data.totalPages || 0, totalElements: response.data.totalElements || 0 };
+      const response = await api.get(`/settlements/schedule`, { 
+        params: { 
+          merchantId,
+          startDate,
+          endDate,
+          status: statusFilter || undefined,
+          page, 
+          size: pageSize 
+        } 
+      });
+      // Suporte para múltiplos wrappers de resposta, dependendo se o Back-end
+      // retorna um array puro ou um Page<T> do Spring Boot (.content)
+      let itemsList = [];
+      if (Array.isArray(response.data)) {
+        itemsList = response.data;
+      } else if (response.data && Array.isArray(response.data.items)) {
+        itemsList = response.data.items;
+      } else if (response.data && Array.isArray(response.data.content)) {
+        itemsList = response.data.content;
+      } else if (response.data && Array.isArray(response.data.data)) {
+        itemsList = response.data.data;
+      } else if (response.data && Array.isArray(response.data.schedule)) {
+        itemsList = response.data.schedule;
+      }
+
+      return { 
+        items: itemsList, 
+        summary: response.data.summary || { 
+          totalGrossAmount: parseFloat(response.data.totalPeriodGross || '0'), 
+          totalCommittedAmount: 0, // Mock ou se vier da API futura
+          totalAvailableAmount: parseFloat(response.data.totalPeriodNet || '0') 
+        }, 
+        totalPages: response.data.totalPages || 1, 
+        totalElements: response.data.totalElements || response.data.totalTransactionsInPeriod || 0 
+      };
     },
     enabled: !!merchantId,
   });
@@ -326,118 +393,171 @@ export default function SettlementPage() {
     enabled: !!selectedSettlementId && isModalOpen,
   });
 
-  const settlements = data?.items || [];
+  const { data: anticipationData, isLoading: isLoadingAnticipation } = useQuery({
+    queryKey: ['anticipation-available', merchantId],
+    queryFn: async () => {
+      if (!merchantId) return null;
+      const response = await api.get(`/merchants/${merchantId}/anticipation/available`);
+      return response.data;
+    },
+    enabled: !!merchantId,
+    retry: (failureCount, error: any) => {
+      if (error?.response?.status === 400 || error?.response?.status === 401 || error?.response?.status === 403) return false;
+      return failureCount < 3;
+    }
+  });
+
+  const scheduleDays = Array.isArray(data?.items) ? data.items : [];
+
   const summary = data?.summary || { totalGrossAmount: 0, totalCommittedAmount: 0, totalAvailableAmount: 0 };
-  const filteredData = useMemo(() => settlements.filter(s => s.id.toLowerCase().includes(searchTerm.toLowerCase())), [settlements, searchTerm]);
-  const formatCurrency = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
+
+  const filteredData = useMemo(() => {
+    // Se o backend já enviou agrupado corretamente (espera props como date, expected_settlement_date, etc)
+    if (scheduleDays.length > 0 && (scheduleDays[0].expected_settlement_date || scheduleDays[0].expectedSettlementDate || scheduleDays[0].date)) {
+      return scheduleDays.map((d: any) => ({
+        ...d,
+        expected_settlement_date: d.expected_settlement_date || d.expectedSettlementDate || d.date,
+        total_gross: d.total_gross || d.totalGross || 0,
+        total_net: d.total_net || d.totalNet || 0,
+        status_summary: d.status_summary || d.statusSummary || [],
+        transactionCount: d.transactionCount || d.transaction_count || 1,
+      }));
+    }
+
+    // Fallback absoluto: Se o backend estiver enviando uma lista "bruta" de transações
+    // (como o JSON mostrado, com createdAt, amount e netAmount)
+    const groups: Record<string, any> = {};
+    
+    scheduleDays.forEach((s: any) => {
+       // Pega a data (tenta settlementDate, createdAt ou uma data genérica)
+       const rawDate = s.settlementDate || s.settlement_date || s.createdAt || s.created_at || new Date().toISOString();
+       const dateKey = rawDate.split('T')[0];
+       
+       if (!groups[dateKey]) {
+         groups[dateKey] = {
+           expected_settlement_date: dateKey,
+           total_gross: 0,
+           total_net: 0,
+           status_summary: new Set<string>(),
+           transactionCount: 0
+         };
+       }
+       
+       const gross = Number(s.amount_gross || s.grossAmount || s.amount || 0);
+       const net = Number(s.amount_net || s.netAmount || s.net_amount || 0);
+       
+       groups[dateKey].total_gross += gross;
+       groups[dateKey].total_net += net;
+       groups[dateKey].transactionCount += 1;
+       
+       const st = s.status || 'PENDING';
+       groups[dateKey].status_summary.add(st);
+    });
+
+    // Converter para array e ordenar da data mais recente para a mais antiga
+    return Object.values(groups)
+      .map(g => ({
+         ...g,
+         status_summary: Array.from(g.status_summary)
+      }))
+      .sort((a,b) => new Date(b.expected_settlement_date).getTime() - new Date(a.expected_settlement_date).getTime());
+      
+  }, [scheduleDays]);
+  const formatCurrency = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0);
 
   return (
     <MainLayout>
       <div className="space-y-6 animate-in fade-in pb-20">
         
         {/* Header Section */}
-        <div className="flex justify-between items-end">
+        <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
           <div className="space-y-1 text-left">
             <h2 className="text-xl font-bold text-primary tracking-tight">Agenda Financeira</h2>
-            <p className="text-muted-foreground text-sm">Acompanhe suas liquidações e recebíveis.</p>
+            <p className="text-muted-foreground text-sm">Acompanhe suas liquidações agrupadas por dia.</p>
           </div>
-          <div className="flex items-center gap-2 bg-muted/50 p-1 rounded-xl">
-            <button onClick={() => setCurrentMonth(subMonths(currentMonth, 1))} className="p-1.5 hover:bg-card rounded-lg transition-all shadow-sm"><ChevronLeft size={16} /></button>
-            <span className="px-4 text-xs font-bold text-primary capitalize">{format(currentMonth, "MMMM yyyy", { locale: ptBR })}</span>
-            <button onClick={() => setCurrentMonth(addMonths(currentMonth, 1))} className="p-1.5 hover:bg-card rounded-lg transition-all shadow-sm"><ChevronRight size={16} /></button>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 bg-card border border-border p-1.5 rounded-xl shadow-sm">
+              <span className="text-xs font-bold text-muted-foreground px-2 uppercase tracking-widest">Início</span>
+              <input type="date" className="bg-muted/30 border-none text-sm font-bold text-primary focus:ring-0 rounded-lg p-1.5" value={startDate} onChange={e => setStartDate(e.target.value)} />
+            </div>
+            <div className="flex items-center gap-2 bg-card border border-border p-1.5 rounded-xl shadow-sm">
+              <span className="text-xs font-bold text-muted-foreground px-2 uppercase tracking-widest">Fim</span>
+              <input type="date" className="bg-muted/30 border-none text-sm font-bold text-primary focus:ring-0 rounded-lg p-1.5" value={endDate} onChange={e => setEndDate(e.target.value)} />
+            </div>
           </div>
         </div>
 
         {/* KPIs Section */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 text-left">
           <div className="bg-[#0A2540] border border-border p-6 rounded-xl shadow-sm text-white">
-            <span className="text-[10px] font-bold text-white/60 uppercase tracking-widest block mb-1">Total Agenda</span>
-            <span className="text-2xl font-bold tracking-tight">{formatCurrency(summary.totalGrossAmount)}</span>
+            <span className="text-[10px] font-bold text-white/60 uppercase tracking-widest flex items-center gap-1.5 mb-1"><CalendarIcon size={14} /> Agenda Futura Líquida</span>
+            <span className="text-2xl font-bold tracking-tight">
+              {isLoadingAnticipation ? <Loader2 className="animate-spin text-white/60" size={24} /> : formatCurrency(anticipationData?.items?.reduce((acc: number, item: any) => acc + (item.netAmount || 0), 0) || 0)}
+            </span>
+            <p className="text-[10px] font-medium text-white/40 mt-2 leading-tight">Valor líquido total a receber das vendas futuras.</p>
           </div>
           <div className="bg-card border border-border p-6 rounded-xl shadow-sm">
-            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest block mb-1">Comprometido</span>
-            <span className="text-2xl font-bold text-amber-600 tracking-tight">{formatCurrency(summary.totalCommittedAmount)}</span>
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5 mb-1"><Lock size={14} /> Comprometido / Bloqueado</span>
+            <span className="text-2xl font-bold text-rose-600 tracking-tight">{formatCurrency(summary.totalCommittedAmount)}</span>
+            <p className="text-[10px] font-medium text-muted-foreground mt-2 leading-tight">Valores travados por CERC/TAG em garantias.</p>
           </div>
           <div className="bg-card border border-border p-6 rounded-xl shadow-sm">
-            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest block mb-1">Livre p/ Antecipar</span>
-            <span className="text-2xl font-bold text-emerald-600 tracking-tight">{formatCurrency(summary.totalAvailableAmount)}</span>
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5 mb-1"><CircleDollarSign size={14} /> Livre p/ Antecipar</span>
+            <span className="text-2xl font-bold text-emerald-600 tracking-tight">
+              {isLoadingAnticipation ? <Loader2 className="animate-spin text-emerald-600/60" size={24} /> : formatCurrency(anticipationData?.totalNetToReceive || 0)}
+            </span>
+            <p className="text-[10px] font-medium text-muted-foreground mt-2 leading-tight">Valor líquido estimado disponível para antecipação hoje.</p>
           </div>
         </div>
 
         {/* Search Section */}
         <div className="flex flex-col md:flex-row gap-4 justify-between items-center bg-card p-4 rounded-xl border border-border shadow-sm text-left">
-          <div className="relative w-full md:w-96">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={18} />
-            <input type="text" placeholder="Pesquisar por ID..." className="w-full pl-10 pr-4 py-2 bg-muted/50 border border-input rounded-lg text-sm text-primary focus:outline-none focus:ring-2 focus:ring-primary/10" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+          <div className="flex items-center gap-4 w-full md:w-auto">
+             <div className="relative w-full md:w-64">
+               <div className="absolute inset-y-0 left-0 flex items-center pl-3 pointer-events-none text-muted-foreground">Status</div>
+               <select className="w-full pl-16 pr-8 py-2 bg-muted/30 border border-input rounded-lg text-sm font-bold text-primary focus:outline-none focus:ring-2 focus:ring-primary/10 appearance-none" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                 <option value="">Todos</option>
+                 <option value="AGENDADO">Agendado</option>
+                 <option value="PAGO">Pago</option>
+                 <option value="ANTECIPADO">Antecipado</option>
+                 <option value="BLOQUEADO">Bloqueado</option>
+               </select>
+               <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" size={16} />
+             </div>
           </div>
-          <button className="flex items-center gap-2 px-4 py-2 border border-input rounded-lg hover:bg-muted transition-colors text-sm font-bold text-muted-foreground uppercase tracking-widest">
+          <button className="w-full md:w-auto flex items-center justify-center gap-2 px-4 py-2 border border-input rounded-lg hover:bg-muted transition-colors text-sm font-bold text-muted-foreground uppercase tracking-widest">
             <Download size={16} /> Exportar CSV
           </button>
         </div>
 
-        {/* Main Table */}
-        <div className="bg-card rounded-xl border border-border shadow-sm overflow-hidden text-left">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="bg-muted/50 border-b border-border">
-                  <th className="px-6 py-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Transação / Data</th>
-                  <th className="px-6 py-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Bruto</th>
-                  <th className="px-6 py-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Taxas</th>
-                  <th className="px-6 py-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Líquido</th>
-                  <th className="px-6 py-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Data Liquidação</th>
-                  <th className="px-6 py-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider text-right">Ações</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {isLoading ? [1,2,3,4,5].map(i => <tr key={i} className="animate-pulse"><td colSpan={6} className="px-6 py-6"><div className="h-4 bg-muted/50 rounded-full w-full" /></td></tr>) : filteredData.map((s) => (
-                  <tr key={s.id} className="hover:bg-muted/30 transition-colors">
-                    <td className="px-6 py-4 text-left">
-                      <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 bg-muted/50 rounded-lg flex flex-col items-center justify-center border border-border shadow-sm">
-                          <span className="text-[8px] font-bold text-muted-foreground uppercase">{format(parseISO(s.settlement_date), 'MMM', { locale: ptBR })}</span>
-                          <span className="text-xs font-bold text-primary">{format(parseISO(s.settlement_date), 'dd')}</span>
-                        </div>
-                        <span className="text-sm font-semibold text-slate-900">optr_{s.id.slice(-10).toUpperCase()}</span>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 text-sm font-medium text-slate-500">{formatCurrency(s.amount_gross)}</td>
-                    <td className="px-6 py-4 text-sm font-medium text-rose-600">-{formatCurrency(s.fee_mdr)}</td>
-                    <td className="px-6 py-4 text-sm font-bold text-primary">{formatCurrency(s.amount_net)}</td>
-                    <td className="px-6 py-4 text-sm font-medium text-muted-foreground">{format(parseISO(s.settlement_date), 'dd/MM/yyyy')}</td>
-                    <td className="px-6 py-4 text-right">
-                      <DropdownMenu.Root>
-                        <DropdownMenu.Trigger asChild>
-                          <button className="p-2 hover:bg-muted rounded-full transition-colors text-muted-foreground"><MoreHorizontal size={18} /></button>
-                        </DropdownMenu.Trigger>
-                        <DropdownMenu.Portal>
-                          <DropdownMenu.Content align="end" sideOffset={8} className="min-w-52 bg-white border border-gray-200 rounded-xl shadow-xl overflow-hidden z-[150] animate-in fade-in zoom-in-95">
-                            <DropdownMenu.Item onSelect={() => { setSelectedSettlementId(s.id); setIsModalOpen(true); }} className="flex items-center gap-2 px-3 py-2.5 text-sm font-bold text-slate-700 hover:bg-slate-50 outline-none cursor-pointer">
-                              <Eye size={16} className="text-slate-500" /> Ver Detalhes
-                            </DropdownMenu.Item>
-                            <DropdownMenu.Item onSelect={() => { setSettlementToDispute(s); setIsDisputeModalOpen(true); }} className="flex items-center gap-2 px-3 py-2.5 text-sm font-bold text-amber-600 hover:bg-amber-50 outline-none cursor-pointer">
-                                <ShieldAlert size={16} className="text-amber-500" /> Contestar Transação
-                            </DropdownMenu.Item>
-                            <DropdownMenu.Separator className="h-px bg-slate-100 my-1" />
-                            <DropdownMenu.Item className="flex items-center gap-2 px-3 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-50 outline-none cursor-pointer">
-                              <Download size={16} className="text-slate-500" /> Baixar Comprovante
-                            </DropdownMenu.Item>
-                          </DropdownMenu.Content>
-                        </DropdownMenu.Portal>
-                      </DropdownMenu.Root>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="p-4 border-t border-border flex items-center justify-between bg-muted/10">
-            <div className="text-xs font-bold text-muted-foreground uppercase tracking-widest text-left">Página {page + 1} de {data?.totalPages || 1}</div>
-            <div className="flex gap-2">
-              <button disabled={page <= 0} onClick={() => setPage(p => p - 1)} className="px-4 py-2 border border-input rounded-lg text-xs font-bold disabled:opacity-50 transition-all hover:bg-muted">Anterior</button>
-              <button disabled={page >= (data?.totalPages || 1) - 1} onClick={() => setPage(p => p + 1)} className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-xs font-bold disabled:opacity-50 transition-all hover:opacity-90">Próximo</button>
+        {/* Main List */}
+        <div className="space-y-0 text-left">
+          {isLoading ? (
+            <div className="p-12 text-center text-sm font-bold text-muted-foreground animate-pulse border border-border bg-card rounded-xl">Carregando lançamentos da agenda...</div>
+          ) : filteredData.length === 0 ? (
+            <div className="p-12 text-center bg-card border border-border rounded-xl shadow-sm">
+               <p className="text-sm font-semibold text-muted-foreground">Nenhum lançamento encontrado para os filtros e data selecionados.</p>
             </div>
-          </div>
+          ) : (
+            filteredData.map((daySummary: any) => (
+              <DailyCard 
+                key={daySummary.expected_settlement_date} 
+                date={daySummary.expected_settlement_date} 
+                daySummary={daySummary} 
+                formatCurrency={formatCurrency}
+              />
+            ))
+          )}
+          
+          {!isLoading && filteredData.length > 0 && (
+            <div className="p-4 border border-border rounded-xl flex items-center justify-between bg-card mt-4 shadow-sm">
+              <div className="text-xs font-bold text-muted-foreground uppercase tracking-widest text-left">Página {page + 1} de {data?.totalPages || 1}</div>
+              <div className="flex gap-2">
+                <button disabled={page <= 0} onClick={() => setPage(p => p - 1)} className="px-4 py-2 border border-input rounded-lg text-xs font-bold disabled:opacity-50 transition-all hover:bg-muted/50 bg-muted/20">Anterior</button>
+                <button disabled={page >= (data?.totalPages || 1) - 1} onClick={() => setPage(p => p + 1)} className="px-4 py-2 bg-primary text-primary-foreground rounded-lg text-xs font-bold disabled:opacity-50 transition-all hover:opacity-90 shadow-sm">Próximo</button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Modal de Detalhes */}

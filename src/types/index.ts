@@ -1,5 +1,25 @@
 export type TransactionStatus = 'AUTHORIZED' | 'CAPTURED' | 'DENIED' | 'REFUNDED' | 'FAILED';
 
+export type WithdrawalStatus = 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED' | 'WAITING_BANK_CONFIRMATION' | 'SUCCESS' | 'WITHDRAWAL_COMPLETED';
+
+export interface Withdrawal {
+  id: string;
+  amount: number;
+  status: WithdrawalStatus;
+  pixKey: string;
+  errorReason?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WithdrawalPageResponse {
+  items: Withdrawal[];
+  totalPages: number;
+  totalElements: number;
+  size: number;
+  number: number;
+}
+
 export interface Transaction {
   id: string;
   external_id: string;

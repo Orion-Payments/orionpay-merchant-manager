@@ -5,8 +5,13 @@ const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
-  const correlationId = crypto.randomUUID();
-  config.headers['X-Correlation-ID'] = correlationId;
+  const rand = () => Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0');
+  const idValue = `${rand()}-${rand().slice(0, 4)}-4${rand().slice(0, 3)}-a${rand().slice(0, 3)}-${rand()}${rand().slice(0, 4)}`;
+  const id = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : idValue;
+  config.headers['X-Correlation-ID'] = id;
+  if (config.method?.toUpperCase() === 'POST' && !config.headers['X-Idempotency-Key']) {
+    config.headers['X-Idempotency-Key'] = id;
+  }
   return config;
 });
 

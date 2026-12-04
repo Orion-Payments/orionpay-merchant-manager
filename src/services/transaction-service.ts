@@ -17,18 +17,19 @@ export interface SpringPage<T> {
  */
 export interface TransactionStatementItemDTO {
   id: string;
-  nsu: string;
+  nsu?: string | null;
   amount: number;
+  netAmount?: number | null;
   createdAt: string;
+  cardBrand?: string | null;
+  cardLastFour?: string | null;
+  status: string;
+  authCode?: string | null;
+  productType?: string | null;
+  errorMessage?: string | null;
   brand?: string | null;
   lastFour?: string | null;
-  status: string;
-  externalId?: string;
-  authorizationCode?: string;
-  currency?: string;
-  productType?: string;
-  terminalSerialNumber?: string;
-  message?: string;
+  externalId?: string | null;
 }
 
 /**
@@ -39,11 +40,15 @@ export interface TransactionStatementItem {
   id: string;
   nsu: string;
   amount: number;
+  netAmount?: number;
   createdAt: string;
   brand: string | null;
   lastFour: string | null;
   status: string;
   externalId: string;
+  authCode?: string;
+  productType?: string;
+  errorMessage?: string;
 }
 
 export type TransactionDetailDTO = TransactionStatementItemDTO;
@@ -72,7 +77,7 @@ export const TransactionService = {
     merchantId: string,
     params: TransactionStatementParams
   ): Promise<SpringPage<TransactionStatementItem>> {
-    const response = await api.get<unknown>(`/transactions/${merchantId}/extrato`, {
+    const response = await api.get<unknown>('/transactions/extrato', {
       params: {
         page: params.page,
         size: params.size,
@@ -123,13 +128,17 @@ export const TransactionService = {
     return {
       content: contentRaw.map((item) => ({
         id: item.id,
-        nsu: item.nsu,
+        nsu: item.nsu ?? '',
         amount: item.amount,
+        netAmount: item.netAmount ?? undefined,
         createdAt: item.createdAt,
-        brand: item.brand ?? null,
-        lastFour: item.lastFour ?? null,
+        brand: item.cardBrand ?? item.brand ?? null,
+        lastFour: item.cardLastFour ?? item.lastFour ?? null,
         status: item.status,
-        externalId: item.externalId ?? item.id,
+        externalId: item.id,
+        authCode: item.authCode ?? undefined,
+        productType: item.productType ?? undefined,
+        errorMessage: item.errorMessage ?? undefined,
       })),
       number:
         typeof (raw as { number?: number }).number === 'number'
@@ -147,18 +156,25 @@ export const TransactionService = {
     const item = response.data;
     return {
       id: item.id,
-      nsu: item.nsu,
+      nsu: item.nsu ?? '',
       amount: item.amount,
+      netAmount: item.netAmount ?? undefined,
       createdAt: item.createdAt,
-      brand: item.brand ?? null,
-      lastFour: item.lastFour ?? null,
+      brand: item.cardBrand ?? item.brand ?? null,
+      lastFour: item.cardLastFour ?? item.lastFour ?? null,
       status: item.status,
-      externalId: item.externalId ?? item.id,
+      externalId: item.id,
+      authCode: item.authCode ?? undefined,
+      productType: item.productType ?? undefined,
+      errorMessage: item.errorMessage ?? undefined,
     };
   },
 
-  async requestRefund(transactionId: string): Promise<void> {
-    await api.post(`/transactions/${transactionId}/refund`);
+  async requestRefund(transactionId: string, justification: string): Promise<void> {
+    await api.post('/transactions/refund', {
+      transactionId,
+      reason: justification,
+    });
   },
 
   async sendReceiptEmail(transactionId: string, email: string, merchantId?: string): Promise<number> {
