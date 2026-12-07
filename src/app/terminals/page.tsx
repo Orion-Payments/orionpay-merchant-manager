@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { mockTerminals } from '@/services/api';
+import api from '@/services/api';
 import { Terminal } from '@/types';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -26,6 +26,29 @@ import { TerminalForm } from '@/components/dashboard/TerminalForm';
 import { TerminalDetails } from '@/components/dashboard/TerminalDetails';
 import { cn } from '@/lib/utils';
 
+/** Terminal como vem do merchant-service (GET /api/v1/terminals): só dados reais do cadastro. */
+type TerminalApi = { id: string; serialNumber: string; model: string | null; status: string; statusDescription?: string };
+
+/**
+ * Converte para o formato da tela. O cadastro não guarda tipo, versão nem última atividade:
+ * o tipo sai do modelo e os outros dois ficam vazios (a tela mostra "—").
+ */
+function toTerminal(t: TerminalApi): Terminal {
+  const status: Terminal['status'] =
+    t.status === 'ACTIVE' ? 'ACTIVE' : t.status === 'TERMINATED' ? 'BLOCKED' : 'OFFLINE';
+  const model = t.model ?? '—';
+  return {
+    id: t.id,
+    serial_number: t.serialNumber,
+    model,
+    type: /softpos/i.test(model) ? 'MOBILE' : 'POS',
+    status,
+    last_activity: '',
+    version: '',
+    merchant_id: '',
+  };
+}
+
 export default function TerminalsPage() {
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState('');
@@ -36,9 +59,9 @@ export default function TerminalsPage() {
   const { data: terminals = [], isLoading } = useQuery({
     queryKey: ['terminals'],
     queryFn: async () => {
-      // In real app: const { data } = await api.get('/terminals');
-      await new Promise(resolve => setTimeout(resolve, 500));
-      return mockTerminals as Terminal[];
+      // Terminais do lojista logado (o lojista vem do token no merchant-service)
+      const { data } = await api.get<TerminalApi[]>('/v1/terminals');
+      return data.map(toTerminal);
     },
   });
 
@@ -122,8 +145,9 @@ export default function TerminalsPage() {
             <p className="text-muted-foreground text-sm">Controle e monitore suas maquininhas e pontos de venda.</p>
           </div>
           <button 
-            onClick={() => setIsFormOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors text-sm font-bold shadow-lg shadow-primary/10"
+            disabled
+            title="Cadastro de terminal pelo portal ainda não disponível: os terminais são provisionados pela OrionPay."
+            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-bold shadow-lg shadow-primary/10 opacity-50 cursor-not-allowed"
           >
             <Plus size={18} />
             Novo Terminal
@@ -145,8 +169,8 @@ export default function TerminalsPage() {
             <span className="text-2xl font-bold text-rose-600">{terminals.filter(t => t.status === 'BLOCKED').length}</span>
           </div>
           <div className="bg-card p-4 rounded-xl border border-border shadow-sm">
-            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest block mb-1">Aguardando Update</span>
-            <span className="text-2xl font-bold text-blue-600">1</span>
+            <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest block mb-1">Inativas</span>
+            <span className="text-2xl font-bold text-blue-600">{terminals.filter(t => t.status === 'OFFLINE').length}</span>
           </div>
         </div>
 
@@ -233,12 +257,14 @@ export default function TerminalsPage() {
                       <div className="space-y-1">
                         <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest">Última Atividade</span>
                         <span className="text-[10px] font-bold text-primary block">
-                          {formatDistanceToNow(new Date(terminal.last_activity), { addSuffix: true, locale: ptBR })}
+                          {terminal.last_activity
+                            ? formatDistanceToNow(new Date(terminal.last_activity), { addSuffix: true, locale: ptBR })
+                            : '—'}
                         </span>
                       </div>
                       <div className="space-y-1">
                         <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest">Versão</span>
-                        <span className="text-[10px] font-bold text-primary block">{terminal.version}</span>
+                        <span className="text-[10px] font-bold text-primary block">{terminal.version || '—'}</span>
                       </div>
                       <div className="space-y-1">
                         <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest">Tipo</span>
@@ -250,14 +276,14 @@ export default function TerminalsPage() {
                   {/* Card Footer */}
                   <div className="px-5 py-4 bg-muted/30 border-t border-border mt-auto flex gap-2">
                     <button 
-                      onClick={() => toggleStatusMutation.mutate(terminal.id)}
-                      disabled={isToggling}
+                      disabled
+                      title="Bloqueio de terminal pelo portal ainda não disponível."
                       className={cn(
                         "flex-1 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all",
                         terminal.status === 'BLOCKED' 
                           ? "bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200" 
                           : "bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200",
-                        isToggling && "opacity-50 cursor-not-allowed"
+                        "opacity-50 cursor-not-allowed"
                       )}
                     >
                       {isToggling ? (
