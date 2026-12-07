@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import api from '@/services/api';
+import api from '@/lib/api'; // cliente autenticado (anexa o token e renova a sessão)
 import { Terminal } from '@/types';
 import { formatDistanceToNow } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
@@ -60,7 +60,7 @@ export default function TerminalsPage() {
     queryKey: ['terminals'],
     queryFn: async () => {
       // Terminais do lojista logado (o lojista vem do token no merchant-service)
-      const { data } = await api.get<TerminalApi[]>('/v1/terminals');
+      const { data } = await api.get<TerminalApi[]>('/terminals');
       return data.map(toTerminal);
     },
   });
