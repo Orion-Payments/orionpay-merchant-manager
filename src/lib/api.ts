@@ -18,6 +18,23 @@ const api = axios.create({
 });
 
 const ACCESS_TOKEN_KEY = 'auth:accessToken';
+
+/**
+ * Sessão que não pode ser renovada: limpa os tokens e manda para o login, que mostra "sessão expirada" (auth:reason)
+ * e volta para a mesma tela depois de entrar (?next=).
+ */
+function redirectToLogin() {
+  if (typeof window === 'undefined') return;
+  try {
+    ['auth:accessToken', 'auth:refreshToken', 'auth:tokenType', 'auth:accessExp', 'auth:refreshExp']
+      .forEach((k) => localStorage.removeItem(k));
+    sessionStorage.setItem('auth:reason', 'unauthenticated');
+  } catch {}
+  const path = window.location.pathname;
+  if (path === '/' || path.startsWith('/login')) return;
+  const next = encodeURIComponent(path + window.location.search);
+  window.location.assign(`/login?next=${next}`);
+}
 const TOKEN_TYPE_KEY = 'auth:tokenType';
 
 function createCorrelationId() {
@@ -108,20 +125,11 @@ api.interceptors.response.use(
     const original = (error.config ?? {}) as AxiosRequestConfig & { _retry?: boolean };
     const isAuthCall = (original.url ?? '').includes('/api/auth/');
     const alreadyRetried = original._retry;
-    if ((status === 401 || status === 403) && typeof window !== 'undefined' && !isAuthCall) {
+    // Só 401 é sessão inválida. 403 é acesso negado a um recurso (ex.: dado de outro lojista): a sessão continua
+    // válida e o erro vai para a tela, sem tentar renovar nem deslogar.
+    if (status === 401 && typeof window !== 'undefined' && !isAuthCall) {
       if (alreadyRetried) {
-        try {
-          localStorage.removeItem(ACCESS_TOKEN_KEY);
-        } catch {}
-        try {
-          sessionStorage.setItem('auth:reason', 'unauthenticated');
-        } catch {}
-        const atLogin = window.location.pathname === '/' || window.location.pathname.startsWith('/login');
-        if (!atLogin) {
-          const next = encodeURIComponent(window.location.pathname + window.location.search);
-          console.warn('Intercepted 401 loop prevented. Redirect disabled temporarily:', `/?next=${next}`);
-          // window.location.assign(`/?next=${next}`);
-        }
+        redirectToLogin();
         return Promise.reject(error);
       }
 
@@ -188,15 +196,8 @@ api.interceptors.response.use(
         
         return api(original);
       } else {
-        try {
-          sessionStorage.setItem('auth:reason', 'unauthenticated');
-        } catch {}
-        const atLogin = window.location.pathname === '/' || window.location.pathname.startsWith('/login');
-        if (!atLogin) {
-          const next = encodeURIComponent(window.location.pathname + window.location.search);
-          console.warn('Intercepted token loss prevented. Redirect disabled temporarily:', `/?next=${next}`);
-          // window.location.assign(`/?next=${next}`);
-        }
+        // Sem refresh token, ou o refresh falhou: a sessão acabou. Antes a tela ficava "logada" com tudo em 401.
+        redirectToLogin();
         return Promise.reject(error);
       }
     }
