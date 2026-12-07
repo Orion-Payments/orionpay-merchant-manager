@@ -129,7 +129,9 @@ api.interceptors.response.use(
     // válida e o erro vai para a tela, sem tentar renovar nem deslogar.
     if (status === 401 && typeof window !== 'undefined' && !isAuthCall) {
       if (alreadyRetried) {
-        redirectToLogin();
+        // Chegou aqui só depois de um refresh bem-sucedido: a sessão é válida e o 401 é desta chamada (ex.: rota que
+        // não existe no merchant-service, que até a correção do backend respondia 401). Recusa só esta chamada, sem
+        // deslogar: antes isso virava um laço login -> dashboard -> login.
         return Promise.reject(error);
       }
 
