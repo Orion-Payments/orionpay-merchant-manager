@@ -15,6 +15,7 @@ import {
 import { cn } from '@/lib/utils';
 import { AuthService } from '@/services/auth-service';
 import { useToast } from '@/hooks/use-toast';
+import { OrionButtonSpinner, OrionLoadingOverlay } from '@/components/ui/orion-loader';
 
 function LoginPageContent() {
   const router = useRouter();
@@ -49,25 +50,27 @@ function LoginPageContent() {
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
     setError(null);
     setTouched(true);
 
+    if (process.env.NODE_ENV === 'production' && typeof window !== 'undefined' && window.location.protocol !== 'https:') {
+      setError('Conexão insegura. Acesse o portal via HTTPS para realizar login.');
+      return;
+    }
+
+    if (!isPasswordStrong(password)) {
+      setError('Senha fraca. Use no mínimo 8 caracteres, com letras e números.');
+      return;
+    }
+
+    setIsLoading(true);
+    let navigating = false;
     try {
-      if (process.env.NODE_ENV === 'production' && typeof window !== 'undefined' && window.location.protocol !== 'https:') {
-        setError('Conexão insegura. Acesse o portal via HTTPS para realizar login.');
-        return;
-      }
-
-      if (!isPasswordStrong(password)) {
-        setError('Senha fraca. Use no mínimo 8 caracteres, com letras e números.');
-        return;
-      }
-
       await AuthService.login({ email, password });
       toast({ title: 'Login realizado', description: 'Bem-vindo de volta!', variant: 'success' });
       const next = searchParams?.get('next');
       router.replace(next && next.startsWith('/') && next !== '/' ? next : '/dashboard');
+      navigating = true;
     } catch (err: unknown) {
       const message =
         typeof err === 'object' && err !== null && 'friendlyMessage' in err && typeof (err as { friendlyMessage?: unknown }).friendlyMessage === 'string'
@@ -75,33 +78,15 @@ function LoginPageContent() {
           : 'Ocorreu um erro ao processar o login.';
       setError(message);
     } finally {
-      setIsLoading(false);
+      // Com login certo, o carregamento continua na tela até a próxima página assumir (sem piscar o formulário)
+      if (!navigating) setIsLoading(false);
     }
   };
 
   return (
     <div className="min-h-screen bg-white flex flex-col lg:flex-row font-sans relative">
-      {/* Full Screen Loading Overlay */}
-      {isLoading && (
-        <div className="absolute inset-0 z-[100] bg-white/80 backdrop-blur-sm flex flex-col items-center justify-center animate-in fade-in duration-300">
-          <div className="relative flex items-center justify-center">
-            {/* Spinning ring */}
-            <div className="w-24 h-24 border-4 border-gray-100 border-t-[#0A2540] rounded-full animate-spin" />
-            {/* Logo in the center */}
-            <div className="absolute">
-              <ShieldCheck size={32} className="text-[#0A2540] animate-pulse" />
-            </div>
-          </div>
-          <div className="mt-8 space-y-2 text-center">
-            <h3 className="text-xl font-bold text-[#0A2540] tracking-tight">Autenticando</h3>
-            <div className="flex items-center justify-center gap-1">
-              <span className="w-1.5 h-1.5 bg-[#0A2540] rounded-full animate-bounce [animation-delay:-0.3s]" />
-              <span className="w-1.5 h-1.5 bg-[#0A2540] rounded-full animate-bounce [animation-delay:-0.15s]" />
-              <span className="w-1.5 h-1.5 bg-[#0A2540] rounded-full animate-bounce" />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Carregamento de tela cheia no padrão do app (SoftPOS): marca em órbita sobre a tela borrada */}
+      <OrionLoadingOverlay visible={isLoading} message="Autenticando..." />
 
       {/* Left Side: Login Form */}
       <div className="flex-1 flex flex-col items-center justify-center px-8 md:px-16 lg:px-24 py-12 relative z-10">
@@ -188,7 +173,7 @@ function LoginPageContent() {
               className="w-full bg-[#0A2540] text-white rounded-xl py-4 font-bold text-sm hover:opacity-90 transition-all flex items-center justify-center gap-2 shadow-xl shadow-[#0A2540]/20 disabled:opacity-50 disabled:cursor-not-allowed group"
             >
               {isLoading ? (
-                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <OrionButtonSpinner />
               ) : (
                 "Entrar"
               )}

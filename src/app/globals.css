@@ -77,3 +77,8 @@ body {
   color: var(--foreground);
   font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
 }
+
+/* Carregamento no padrão do app (components/ui/orion-loader.tsx): keyframe próprio, independente do Tailwind */
+@keyframes orion-spin {
+  to { transform: rotate(360deg); }
+}
