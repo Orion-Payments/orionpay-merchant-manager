@@ -82,6 +82,15 @@ export default function AnticipationPage() {
     }
   });
 
+  // "Taxa não configurada" só quando o backend diz isso (400 PRICING_NOT_FOUND, só a mensagem vem no corpo). Antes
+  // qualquer erro (inclusive sessão expirada, 401) aparecia como taxa não configurada.
+  const errorStatus: number | undefined = error?.response?.status;
+  const errorMessage: string = error?.response?.data?.message ?? '';
+  const isFeeMissing = isError && errorStatus === 400 && /taxa de antecipa/i.test(errorMessage);
+  const loadErrorMessage = errorStatus === 401
+    ? 'Sua sessão expirou. Entre novamente para continuar.'
+    : errorMessage || 'O serviço não respondeu. Tente novamente em instantes.';
+
   // 2. Execução da Antecipação: POST /api/v1/merchants/{id}/anticipation/execute
   const executeMutation = useMutation({
     mutationFn: async (settlementIds: string[]) => {
@@ -238,7 +247,22 @@ export default function AnticipationPage() {
                       Array.from({ length: 6 }).map((_, i) => (
                         <tr key={i}><td className="px-6 py-4" colSpan={4}><div className="h-12 bg-slate-100 animate-pulse rounded-lg" /></td></tr>
                       ))
-                    ) : isError ? (
+                    ) : isError && !isFeeMissing ? (
+                      <tr>
+                        <td colSpan={4} className="px-6 py-20 text-center">
+                          <h4 className="text-lg font-bold text-slate-900 mb-2 tracking-tight">Não foi possível carregar os lançamentos</h4>
+                          <p className="text-sm font-medium text-slate-500 max-w-sm mx-auto mb-8 leading-relaxed">
+                            {loadErrorMessage}
+                          </p>
+                          <button
+                            onClick={() => refetch()}
+                            className="inline-flex items-center gap-2 px-8 py-3.5 bg-[#0A2540] text-white rounded-xl text-sm font-bold hover:scale-[1.02] active:scale-95 transition-all shadow-xl shadow-black/10"
+                          >
+                            Tentar novamente <ArrowRight size={16} />
+                          </button>
+                        </td>
+                      </tr>
+                    ) : isFeeMissing ? (
                       <tr>
                         <td colSpan={4} className="px-6 py-20 text-center animate-in fade-in zoom-in-95 duration-500">
                           <div className="w-20 h-20 bg-rose-50 rounded-full flex items-center justify-center mx-auto mb-6 border-8 border-rose-50/50">
