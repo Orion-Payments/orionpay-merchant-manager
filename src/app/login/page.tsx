@@ -67,7 +67,8 @@ function LoginPageContent() {
     let navigating = false;
     try {
       await AuthService.login({ email, password });
-      toast({ title: 'Login realizado', description: 'Bem-vindo de volta!', variant: 'success' });
+      const name = AuthService.getMerchantName();
+      toast({ title: 'Login realizado', description: name ? `Bem-vindo de volta, ${name}!` : 'Bem-vindo de volta!', variant: 'success' });
       const next = searchParams?.get('next');
       router.replace(next && next.startsWith('/') && next !== '/' ? next : '/dashboard');
       navigating = true;
