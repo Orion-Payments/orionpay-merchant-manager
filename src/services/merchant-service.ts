@@ -74,6 +74,38 @@ export interface MerchantOnboardingResponse {
 /**
  * MerchantService - Camada de Serviço para o Microserviço de Lojistas.
  */
+export type ProductType = 'DEBIT' | 'CREDIT_A_VISTA' | 'CREDIT_PARCELADO';
+
+export interface MerchantPricing {
+  brand: string | null;
+  productType: ProductType;
+  productDescription: string;
+  mdrPercentage: number | null;
+  anticipationFee: number | null;
+  settlementDays: number;
+  effectiveDate: string | null;
+  accepted: boolean;
+}
+
+export interface MerchantConfigs {
+  acceptance: { productType: ProductType; description: string; accepted: boolean }[];
+}
+
+export interface MerchantProfile {
+  merchantId: string;
+  legalName: string;
+  document: string;
+  email: string | null;
+  status: string | null;
+  statusDescription: string | null;
+  createdAt: string | null;
+  address: {
+    street: string | null; number: string | null; complement: string | null; neighborhood: string | null;
+    city: string | null; state: string | null; zipCode: string | null;
+  } | null;
+  bankAccount: { bankCode: string | null; branch: string | null; accountMasked: string; accountType: string | null } | null;
+}
+
 export const MerchantService = {
   /**
    * Realiza o cadastro de um novo lojista (Onboarding).
@@ -87,19 +119,30 @@ export const MerchantService = {
     return response.data;
   },
 
-  /**
-   * Busca dados de precificação de um lojista.
-   */
-  async getPricing(merchantId: string) {
-    const response = await api.get<unknown>(`/merchants/${merchantId}/pricing`);
+  /** Taxas vigentes do lojista por produto e bandeira (GET /merchants/{id}/pricing). */
+  async getPricing(merchantId: string): Promise<MerchantPricing[]> {
+    const response = await api.get<MerchantPricing[]>(`/merchants/${merchantId}/pricing`);
     return response.data;
   },
 
-  /**
-   * Atualiza configurações do lojista (Bandeiras, 2FA, etc).
-   */
-  async updateConfigs(merchantId: string, configs: Record<string, unknown>) {
-    const response = await api.patch<unknown>(`/merchants/${merchantId}/configs`, configs);
+  /** Gestão de Aceitação: produtos que o lojista aceita (GET /merchants/{id}/configs). */
+  async getConfigs(merchantId: string): Promise<MerchantConfigs> {
+    const response = await api.get<MerchantConfigs>(`/merchants/${merchantId}/configs`);
+    return response.data;
+  },
+
+  /** Liga/desliga produtos. Produto desligado é recusado na venda (PATCH /merchants/{id}/configs). */
+  async updateConfigs(
+    merchantId: string,
+    acceptance: { productType: ProductType; accepted: boolean }[],
+  ): Promise<MerchantConfigs> {
+    const response = await api.patch<MerchantConfigs>(`/merchants/${merchantId}/configs`, { acceptance });
+    return response.data;
+  },
+
+  /** Dados completos do estabelecimento (GET /merchants/{id}). */
+  async getMerchantDetails(merchantId: string): Promise<MerchantProfile> {
+    const response = await api.get<MerchantProfile>(`/merchants/${merchantId}`);
     return response.data;
   },
 

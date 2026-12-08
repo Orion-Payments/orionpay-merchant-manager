@@ -25,6 +25,8 @@ import {
 import { TerminalForm } from '@/components/dashboard/TerminalForm';
 import { TerminalDetails } from '@/components/dashboard/TerminalDetails';
 import { cn } from '@/lib/utils';
+import { useToast } from '@/hooks/use-toast';
+import { OrionButtonSpinner } from '@/components/ui/orion-loader';
 
 /** Terminal como vem do merchant-service (GET /api/v1/terminals): só dados reais do cadastro. */
 type TerminalApi = { id: string; serialNumber: string; model: string | null; status: string; statusDescription?: string };
@@ -34,8 +36,9 @@ type TerminalApi = { id: string; serialNumber: string; model: string | null; sta
  * o tipo sai do modelo e os outros dois ficam vazios (a tela mostra "—").
  */
 function toTerminal(t: TerminalApi): Terminal {
+  // INACTIVE = bloqueado pelo lojista (ou pela OrionPay); TERMINATED = cancelado. Estoque/trânsito ficam offline.
   const status: Terminal['status'] =
-    t.status === 'ACTIVE' ? 'ACTIVE' : t.status === 'TERMINATED' ? 'BLOCKED' : 'OFFLINE';
+    t.status === 'ACTIVE' ? 'ACTIVE' : t.status === 'INACTIVE' || t.status === 'TERMINATED' ? 'BLOCKED' : 'OFFLINE';
   const model = t.model ?? '—';
   return {
     id: t.id,
@@ -51,6 +54,7 @@ function toTerminal(t: TerminalApi): Terminal {
 
 export default function TerminalsPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<Terminal['status'] | 'ALL'>('ALL');
   const [selectedTerminal, setSelectedTerminal] = useState<Terminal | null>(null);
@@ -65,43 +69,51 @@ export default function TerminalsPage() {
     },
   });
 
+  // Mensagem do backend (ex.: serial já em uso, terminal cancelado) ou uma genérica
+  const apiMessage = (error: unknown, fallback: string) => {
+    const data = (error as { response?: { data?: { message?: string } } })?.response?.data;
+    return data?.message || fallback;
+  };
+
   const createTerminalMutation = useMutation({
     mutationFn: async (newTerminal: Partial<Terminal>) => {
-      // In real app: await api.post('/terminals', newTerminal);
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      return {
-        ...newTerminal,
-        id: `t_${Math.random().toString(36).substr(2, 9)}`,
-        status: 'ACTIVE',
-        last_activity: new Date().toISOString(),
-        merchant_id: 'm_001'
-      } as Terminal;
-    },
-    onSuccess: (newTerminal) => {
-      queryClient.setQueryData(['terminals'], (old: Terminal[] | undefined) => {
-        return old ? [newTerminal, ...old] : [newTerminal];
+      // POST /api/v1/terminals: o terminal nasce ativo e do lojista do token
+      const { data } = await api.post<TerminalApi>('/terminals', {
+        serialNumber: newTerminal.serial_number,
+        model: newTerminal.model,
       });
+      return toTerminal(data);
+    },
+    onSuccess: (created) => {
+      queryClient.setQueryData(['terminals'], (old: Terminal[] | undefined) => (old ? [created, ...old] : [created]));
       setIsFormOpen(false);
-    }
+      toast({ title: 'Terminal cadastrado', description: `${created.serial_number} já está ativo para vendas.`, variant: 'success' });
+    },
+    onError: (error) => {
+      toast({ title: 'Não foi possível cadastrar', description: apiMessage(error, 'Tente novamente em instantes.'), variant: 'destructive' });
+    },
   });
 
   const toggleStatusMutation = useMutation({
     mutationFn: async (terminalId: string) => {
-      // In real app: await api.patch(`/terminals/${terminalId}/toggle-status`);
-      await new Promise(resolve => setTimeout(resolve, 800));
-      return terminalId;
+      // PATCH /api/v1/terminals/{id}/toggle-status: alterna ativo/bloqueado
+      const { data } = await api.patch<TerminalApi>(`/terminals/${terminalId}/toggle-status`);
+      return toTerminal(data);
     },
-    onSuccess: (terminalId) => {
-      // Optimistic UI or simple refetch
-      queryClient.setQueryData(['terminals'], (old: Terminal[] | undefined) => {
-        if (!old) return [];
-        return old.map(t => 
-          t.id === terminalId 
-            ? { ...t, status: t.status === 'BLOCKED' ? 'ACTIVE' : 'BLOCKED' } 
-            : t
-        );
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['terminals'], (old: Terminal[] | undefined) =>
+        (old ?? []).map((t) => (t.id === updated.id ? updated : t)));
+      toast({
+        title: updated.status === 'ACTIVE' ? 'Terminal liberado' : 'Terminal bloqueado',
+        description: updated.status === 'ACTIVE'
+          ? `${updated.serial_number} voltou a aceitar vendas.`
+          : `${updated.serial_number} não aceita vendas até ser liberado.`,
+        variant: 'success',
       });
-    }
+    },
+    onError: (error) => {
+      toast({ title: 'Não foi possível alterar', description: apiMessage(error, 'Tente novamente em instantes.'), variant: 'destructive' });
+    },
   });
 
   const filteredTerminals = terminals.filter(t => {
@@ -144,10 +156,9 @@ export default function TerminalsPage() {
             </h2>
             <p className="text-muted-foreground text-sm">Controle e monitore suas maquininhas e pontos de venda.</p>
           </div>
-          <button 
-            disabled
-            title="Cadastro de terminal pelo portal ainda não disponível: os terminais são provisionados pela OrionPay."
-            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-bold shadow-lg shadow-primary/10 opacity-50 cursor-not-allowed"
+          <button
+            onClick={() => setIsFormOpen(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-bold shadow-lg shadow-primary/10 hover:bg-primary/90 transition-colors"
           >
             <Plus size={18} />
             Novo Terminal
@@ -275,19 +286,18 @@ export default function TerminalsPage() {
 
                   {/* Card Footer */}
                   <div className="px-5 py-4 bg-muted/30 border-t border-border mt-auto flex gap-2">
-                    <button 
-                      disabled
-                      title="Bloqueio de terminal pelo portal ainda não disponível."
+                    <button
+                      onClick={(e) => { e.stopPropagation(); toggleStatusMutation.mutate(terminal.id); }}
+                      disabled={isToggling}
                       className={cn(
                         "flex-1 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all",
                         terminal.status === 'BLOCKED' 
                           ? "bg-emerald-50 text-emerald-600 hover:bg-emerald-100 border border-emerald-200" 
-                          : "bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200",
-                        "opacity-50 cursor-not-allowed"
+                          : "bg-rose-50 text-rose-600 hover:bg-rose-100 border border-rose-200"
                       )}
                     >
                       {isToggling ? (
-                        <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
+                        <OrionButtonSpinner size={16} color="currentColor" />
                       ) : terminal.status === 'BLOCKED' ? (
                         <><Unlock size={14} /> Desbloquear</>
                       ) : (

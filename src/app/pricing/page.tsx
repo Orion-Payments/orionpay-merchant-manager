@@ -13,6 +13,22 @@ import {
   ArrowUpRight
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useQuery } from '@tanstack/react-query';
+import { useMerchantId } from '@/hooks/use-merchant-id';
+import { MerchantService } from '@/services/merchant-service';
+import { OrionInlineLoading } from '@/components/ui/orion-loader';
+
+const PRODUCTS = [
+  { id: 'CREDIT_A_VISTA', title: 'Crédito à Vista', days: 30 },
+  { id: 'DEBIT', title: 'Débito', days: 1 },
+  { id: 'CREDIT_PARCELADO', title: 'Crédito Parcelado', days: 30 },
+] as const;
+
+const BRAND_LABELS: Record<string, string> = {
+  VISA: 'Visa', MASTER_CARD: 'Mastercard', MASTERCARD: 'Mastercard', ELO: 'Elo', AMEX: 'Amex', HIPERCARD: 'Hipercard',
+};
+const brandLabel = (brand: string | null) => (brand ? BRAND_LABELS[brand.toUpperCase()] ?? brand : 'Todas as bandeiras');
+const formatRate = (value: number) => value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const BrandIcon = ({ brand }: { brand: string }) => {
   const isVisa = brand.toLowerCase().includes('visa');
@@ -35,41 +51,34 @@ const BrandIcon = ({ brand }: { brand: string }) => {
 
 export default function MyPricingPage() {
   const [showTooltip, setShowTooltip] = useState<string | null>(null);
+  const merchantId = useMerchantId();
 
-  const pricingData = [
-    { 
-      id: 'credit_spot',
-      title: 'Crédito à Vista', 
-      period: 'D+30', 
-      icon: CreditCard,
-      items: [
-        { id: 'cs_visa_master', brand: 'Visa / Mastercard', rate: '2.45%', isActive: true },
-        { id: 'cs_elo_amex', brand: 'Elo / Amex / Hiper', rate: '3.10%', isActive: true },
-        { id: 'cs_others', brand: 'Outros (Diners)', rate: '3.80%', isActive: false },
-      ]
-    },
-    { 
-      id: 'debit',
-      title: 'Débito', 
-      period: 'D+1', 
-      icon: CreditCard,
-      items: [
-        { id: 'db_visa_master', brand: 'Visa / Mastercard', rate: '1.20%', isActive: true },
-        { id: 'db_elo', brand: 'Elo', rate: '1.45%', isActive: true },
-        { id: 'db_others', brand: 'Outros', rate: '1.80%', isActive: true },
-      ]
-    },
-    { 
-      id: 'credit_installment',
-      title: 'Crédito Parcelado', 
-      period: 'D+30 (Primeira)', 
-      icon: CreditCard,
-      items: [
-        { id: 'ci_visa_master', brand: 'Visa / Mastercard', rate: '2.95% + 1.20%', isActive: true },
-        { id: 'ci_elo_amex', brand: 'Elo / Amex', rate: '3.60% + 1.50%', isActive: true },
-      ]
-    },
-  ];
+  // Taxas vigentes do contrato (ops.merchant_pricing), agrupadas por produto
+  const { data: pricing = [], isLoading, isError } = useQuery({
+    queryKey: ['pricing', merchantId],
+    queryFn: () => MerchantService.getPricing(merchantId),
+    enabled: !!merchantId,
+  });
+
+  const pricingData = PRODUCTS
+    .map((product) => {
+      const rows = pricing.filter((p) => p.productType === product.id);
+      return {
+        id: product.id,
+        title: rows[0]?.productDescription ?? product.title,
+        period: `D+${rows[0]?.settlementDays ?? product.days}${product.id === 'CREDIT_PARCELADO' ? ' (por parcela)' : ''}`,
+        icon: CreditCard,
+        items: rows.map((r) => ({
+          id: `${r.productType}-${r.brand}`,
+          brand: brandLabel(r.brand),
+          rate: r.mdrPercentage != null ? `${formatRate(r.mdrPercentage)}%` : '—',
+          isActive: r.accepted,
+        })),
+      };
+    })
+    .filter((c) => c.items.length > 0);
+
+  const anticipationFee = pricing.find((p) => p.anticipationFee != null)?.anticipationFee;
 
   return (
     <MainLayout>
@@ -85,17 +94,28 @@ export default function MyPricingPage() {
           </button>
         </div>
 
-        {/* Pricing Info Banner */}
-        <div className="bg-primary/5 border border-primary/10 p-6 rounded-3xl flex gap-4">
-          <Zap size={24} className="text-primary shrink-0" fill="currentColor" />
-          <div className="space-y-1">
-            <h4 className="text-sm font-bold text-primary">Antecipação Automática Ativa</h4>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              Suas vendas a crédito estão sendo liquidadas em <span className="font-bold text-primary">D+1</span>. 
-              Estes valores são definidos em contrato e não podem ser alterados diretamente.
-            </p>
+        {/* Antecipação: taxa do contrato */}
+        {anticipationFee != null && (
+          <div className="bg-primary/5 border border-primary/10 p-6 rounded-3xl flex gap-4">
+            <Zap size={24} className="text-primary shrink-0" fill="currentColor" />
+            <div className="space-y-1">
+              <h4 className="text-sm font-bold text-primary">Antecipação sob demanda</h4>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Você pode antecipar recebíveis do crédito pela tela de Antecipação, com taxa de{' '}
+                <span className="font-bold text-primary">{formatRate(anticipationFee)}% ao mês</span>.
+                As taxas são definidas em contrato e não podem ser alteradas por aqui.
+              </p>
+            </div>
           </div>
-        </div>
+        )}
+
+        {isLoading && <OrionInlineLoading text="Carregando suas taxas..." />}
+        {isError && (
+          <p className="text-sm text-red-600 font-medium">Não foi possível carregar suas taxas agora. Tente novamente em instantes.</p>
+        )}
+        {!isLoading && !isError && pricingData.length === 0 && (
+          <p className="text-sm text-muted-foreground">Nenhuma taxa cadastrada para o seu estabelecimento.</p>
+        )}
 
         {/* Main Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
@@ -144,7 +164,7 @@ export default function MyPricingPage() {
                       </div>
                       {showTooltip === item.id && (
                         <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 p-2 bg-primary text-white text-[10px] font-bold rounded-lg shadow-xl z-10 text-center animate-in fade-in slide-in-from-bottom-1">
-                          Taxa contratual para {item.brand}
+                          {item.isActive ? `Taxa contratual para ${item.brand}` : 'Produto desligado na Gestão de Aceitação'}
                           <div className="absolute top-full left-1/2 -translate-x-1/2 border-8 border-transparent border-t-primary" />
                         </div>
                       )}

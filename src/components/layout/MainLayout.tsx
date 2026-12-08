@@ -7,14 +7,11 @@ import { AuthService } from '@/services/auth-service';
 import { MerchantService } from '@/services/merchant-service';
 
 export function MainLayout({ children }: { children: React.ReactNode }) {
-  const [merchantId, setMerchantId] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    return AuthService.getMerchantId() ?? '';
-  });
-  const [merchantName, setMerchantName] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
-    return AuthService.getMerchantName() ?? '';
-  });
+  // Começa vazio, igual ao HTML do servidor (que não tem localStorage). Ler o storage aqui fazia o primeiro render
+  // do navegador diferir do servidor ("Bem-vindo de volta, {nome}") e o React acusava erro de hidratação.
+  // O efeito abaixo preenche id e nome logo depois da montagem.
+  const [merchantId, setMerchantId] = useState<string>('');
+  const [merchantName, setMerchantName] = useState<string>('');
 
   useTransactionRealtimeNotifications(merchantId);
 

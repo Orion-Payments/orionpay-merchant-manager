@@ -72,7 +72,7 @@ export function TerminalDetails({ terminal, onClose }: TerminalDetailsProps) {
             <div className="space-y-1">
               <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">Última Conexão</span>
               <span className="text-sm font-bold text-primary block">
-                {format(new Date(terminal.last_activity), "dd/MM/yyyy HH:mm", { locale: ptBR })}
+                {terminal.last_activity ? format(new Date(terminal.last_activity), "dd/MM/yyyy HH:mm", { locale: ptBR }) : "—"}
               </span>
             </div>
           </div>

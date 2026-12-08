@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { AuthService } from '@/services/auth-service';
-import { MerchantService } from '@/services/merchant-service';
+import { MerchantService, type ProductType } from '@/services/merchant-service';
+import { OrionInlineLoading } from '@/components/ui/orion-loader';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { 
   User, 
@@ -137,54 +138,34 @@ export default function SettingsPage() {
     }, 1500);
   };
 
-  // State for Acceptance Management
-  const [acceptanceData, setAcceptanceData] = useState([
-    { 
-      id: 'credit_spot',
-      title: 'Crédito à Vista', 
-      items: [
-        { id: 'cs_visa_master', brand: 'Visa / Mastercard', isActive: true },
-        { id: 'cs_elo_amex', brand: 'Elo / Amex', isActive: true },
-        { id: 'cs_others', brand: 'Outros (Diners)', isActive: false },
-      ]
-    },
-    { 
-      id: 'debit',
-      title: 'Débito', 
-      items: [
-        { id: 'db_visa_master', brand: 'Visa / Mastercard', isActive: true },
-        { id: 'db_elo', brand: 'Elo', isActive: true },
-        { id: 'db_others', brand: 'Outros', isActive: true },
-      ]
-    },
-    { 
-      id: 'credit_installment',
-      title: 'Crédito Parcelado', 
-      items: [
-        { id: 'ci_visa_master', brand: 'Visa / Mastercard', isActive: true },
-        { id: 'ci_elo_amex', brand: 'Elo / Amex', isActive: true },
-      ]
-    },
-  ]);
-
+  // Gestão de Aceitação: produtos aceitos (GET /merchants/{id}/configs) e as bandeiras com taxa em cada um
+  type AcceptanceRow = { productType: ProductType; description: string; accepted: boolean; brands: string[] };
+  const [acceptance, setAcceptance] = useState<AcceptanceRow[]>([]);
+  const [savedAcceptance, setSavedAcceptance] = useState<AcceptanceRow[]>([]);
+  const [acceptanceLoading, setAcceptanceLoading] = useState(true);
   const [hasChanges, setHasChanges] = useState(false);
 
-  const toggleAcceptance = (categoryId: string, itemId: string) => {
-    setAcceptanceData(prev => prev.map(category => {
-      if (category.id === categoryId) {
-        return {
-          ...category,
-          items: category.items.map(item => {
-            if (item.id === itemId) {
-              setHasChanges(true);
-              return { ...item, isActive: !item.isActive };
-            }
-            return item;
-          })
-        };
-      }
-      return category;
-    }));
+  useEffect(() => {
+    const mid = AuthService.getMerchantId();
+    if (!mid) return;
+    Promise.all([MerchantService.getConfigs(mid), MerchantService.getPricing(mid).catch(() => [])])
+      .then(([configs, pricing]) => {
+        const rows = configs.acceptance.map((a) => ({
+          ...a,
+          brands: pricing.filter((p) => p.productType === a.productType && p.brand).map((p) => p.brand as string),
+        }));
+        setAcceptance(rows);
+        setSavedAcceptance(rows);
+      })
+      .catch(() => toast({ title: 'Gestão de Aceitação', description: 'Não foi possível carregar a configuração.', variant: 'destructive' }))
+      .finally(() => setAcceptanceLoading(false));
+  }, [toast]);
+
+  const acceptanceDirty = acceptance.some((a, i) => a.accepted !== savedAcceptance[i]?.accepted);
+
+  const toggleAcceptance = (productType: ProductType) => {
+    setAcceptance((prev) => prev.map((a) => (a.productType === productType ? { ...a, accepted: !a.accepted } : a)));
+    setHasChanges(true);
   };
 
   const tabs = [
@@ -233,19 +214,46 @@ export default function SettingsPage() {
     },
   ]);
 
-  const handleSave = () => {
-    setIsSaving(true);
-    // Simulating PATCH /v1/merchants/{id}/configs
-    setTimeout(() => {
-      setIsSaving(false);
-      setHasChanges(false);
-      
+  const handleSave = async () => {
+    const mid = AuthService.getMerchantId();
+    if (!acceptanceDirty || !mid) {
       toast({
-        title: "Configurações Atualizadas",
-        description: "As alterações foram salvas com sucesso no log de auditoria.",
-        variant: "success",
+        title: 'Alteração não salva',
+        description: 'Estes dados ainda não podem ser alterados pelo portal. Fale com o suporte da OrionPay.',
+        variant: 'info',
       });
-    }, 1000);
+      setHasChanges(false);
+      return;
+    }
+    setIsSaving(true);
+    try {
+      const saved = await MerchantService.updateConfigs(
+        mid,
+        acceptance.map(({ productType, accepted }) => ({ productType, accepted })),
+      );
+      const rows = acceptance.map((a) => ({
+        ...a,
+        accepted: saved.acceptance.find((x) => x.productType === a.productType)?.accepted ?? a.accepted,
+      }));
+      setAcceptance(rows);
+      setSavedAcceptance(rows);
+      setHasChanges(false);
+      const off = rows.filter((r) => !r.accepted).map((r) => r.description);
+      toast({
+        title: 'Gestão de Aceitação salva',
+        description: off.length ? `Vendas recusadas a partir de agora: ${off.join(', ')}.` : 'Todos os produtos estão aceitos.',
+        variant: 'success',
+      });
+    } catch {
+      toast({ title: 'Não foi possível salvar', description: 'Tente novamente em instantes.', variant: 'destructive' });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const discardChanges = () => {
+    setAcceptance(savedAcceptance);
+    setHasChanges(false);
   };
 
   const handleExport = () => {
@@ -413,50 +421,57 @@ export default function SettingsPage() {
                   <div className="space-y-1">
                     <h3 className="text-lg font-bold text-primary">Gestão de Aceitação</h3>
                     <p className="text-sm text-muted-foreground">
-                      Configure quais bandeiras e modalidades sua empresa aceita. Alterações aqui impactam diretamente suas máquinas de cartão e checkout online.
+                      Escolha quais modalidades sua empresa aceita. Com uma modalidade desligada, as vendas nela são recusadas nos seus terminais.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {acceptanceData.map((category) => (
-                      <div key={category.id} className="p-6 bg-muted/20 rounded-2xl border border-border space-y-4 flex flex-col">
+                  {acceptanceLoading ? (
+                    <OrionInlineLoading text="Carregando a Gestão de Aceitação..." />
+                  ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    {acceptance.map((product) => (
+                      <div
+                        key={product.productType}
+                        className={cn(
+                          "p-6 rounded-2xl border space-y-4 flex flex-col transition-all",
+                          product.accepted ? "bg-muted/20 border-border" : "bg-muted/10 border-dashed border-border/60"
+                        )}
+                      >
                         <div className="flex justify-between items-center border-b border-border pb-3">
-                          <span className="text-sm font-bold text-primary uppercase tracking-wider">{category.title}</span>
-                          <Info size={16} className="text-muted-foreground/40 cursor-help" />
+                          <span className="text-sm font-bold text-primary uppercase tracking-wider">{product.description}</span>
+                          <button
+                            onClick={() => toggleAcceptance(product.productType)}
+                            aria-label={`${product.accepted ? 'Desligar' : 'Ligar'} ${product.description}`}
+                            className={cn(
+                              "w-10 h-5 rounded-full relative transition-colors",
+                              product.accepted ? "bg-accent" : "bg-muted-foreground/30"
+                            )}
+                          >
+                            <div className={cn(
+                              "absolute top-1 w-3 h-3 bg-white rounded-full transition-all",
+                              product.accepted ? "right-1" : "left-1"
+                            )} />
+                          </button>
                         </div>
-                        <div className="space-y-3 flex-1">
-                          {category.items.map((item) => (
-                            <div 
-                              key={item.id} 
-                              className={cn(
-                                "flex justify-between items-center p-3 rounded-xl border transition-all bg-card",
-                                item.isActive ? "border-border" : "border-dashed border-border/50 opacity-50 grayscale"
-                              )}
-                            >
-                              <BrandIcon brand={item.brand} />
-                              <button
-                                onClick={() => toggleAcceptance(category.id, item.id)}
-                                className={cn(
-                                  "w-10 h-5 rounded-full relative transition-colors",
-                                  item.isActive ? "bg-accent" : "bg-muted-foreground/30"
-                                )}
-                              >
-                                <div className={cn(
-                                  "absolute top-1 w-3 h-3 bg-white rounded-full transition-all",
-                                  item.isActive ? "right-1" : "left-1"
-                                )} />
-                              </button>
-                            </div>
-                          ))}
+                        <div className={cn("space-y-2 flex-1", !product.accepted && "opacity-50 grayscale")}>
+                          {product.brands.length > 0 ? (
+                            product.brands.map((brand) => <BrandIcon key={brand} brand={brand} />)
+                          ) : (
+                            <span className="text-xs text-muted-foreground">Sem taxa cadastrada para este produto.</span>
+                          )}
                         </div>
+                        <span className={cn("text-[10px] font-bold uppercase tracking-widest", product.accepted ? "text-accent" : "text-muted-foreground")}>
+                          {product.accepted ? 'Aceito' : 'Desligado'}
+                        </span>
                       </div>
                     ))}
                   </div>
+                  )}
 
                   <div className="bg-primary/5 border border-primary/10 p-4 rounded-xl flex gap-3">
                     <AlertCircle size={20} className="text-primary shrink-0" />
                     <p className="text-xs text-primary leading-relaxed font-medium">
-                      Note: A desativação de uma bandeira impedirá transações futuras nesta modalidade. Transações já autorizadas não serão afetadas.
+                      Desligar uma modalidade impede vendas futuras nela. Vendas já autorizadas não são afetadas.
                     </p>
                   </div>
                 </div>
@@ -661,7 +676,7 @@ export default function SettingsPage() {
                 ) : (
                   <>
                     <button 
-                      onClick={() => setHasChanges(false)}
+                      onClick={discardChanges}
                       className="px-6 py-2 border border-input rounded-xl hover:bg-muted transition-colors text-sm font-bold text-muted-foreground"
                     >
                       Descartar Alterações
