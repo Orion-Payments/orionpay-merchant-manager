@@ -170,11 +170,13 @@ export const TransactionService = {
     };
   },
 
-  async requestRefund(transactionId: string, justification: string): Promise<void> {
-    await api.post('/transactions/refund', {
+  /** Estorno (FIN-17): vai à rede; com o "00" dela a venda fica REVERSED e a agenda é ajustada. */
+  async requestRefund(transactionId: string, justification: string): Promise<RefundResult> {
+    const response = await api.post<RefundResult>('/transactions/refund', {
       transactionId,
       reason: justification,
     });
+    return response.data;
   },
 
   async sendReceiptEmail(transactionId: string, email: string, merchantId?: string): Promise<number> {
@@ -188,3 +190,12 @@ export const TransactionService = {
     return response.status;
   },
 };
+
+export interface RefundResult {
+  transactionId: string;
+  status: string;
+  networkNsu: string;
+  cancelledFromAgenda: number;
+  debitedFromBalance: number;
+  message: string;
+}

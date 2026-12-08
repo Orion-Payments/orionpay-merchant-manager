@@ -305,14 +305,14 @@ function TransactionRowActions({ tx }: { tx: TransactionStatementItem }) {
 
     setIsRefunding(true);
     try {
-      await TransactionService.requestRefund(tx.id, justification.trim());
-      
-      toast({ 
-        title: 'Estorno realizado', 
-        description: 'Estorno realizado com sucesso! O valor foi debitado do seu saldo.', 
-        variant: 'success' 
+      const result = await TransactionService.requestRefund(tx.id, justification.trim());
+
+      toast({
+        title: 'Venda estornada',
+        description: result.message,
+        variant: 'success'
       });
-      
+
       setIsRefundOpen(false);
       setJustification('');
       setJustificationTouched(false);
@@ -320,26 +320,17 @@ function TransactionRowActions({ tx }: { tx: TransactionStatementItem }) {
       // Invalidação de Cache para re-sync automágico
       queryClient.invalidateQueries({ queryKey: ['transaction-statement', merchantId] });
       queryClient.invalidateQueries({ queryKey: ['dashboard-data', merchantId] });
-      
-    } catch (err: unknown) {
-      const status =
-        typeof err === 'object' && err !== null && 'response' in err && typeof (err as any).response === 'object'
-          ? (err as any).response?.status
-          : undefined;
 
-      if (status === 400 || status === 422) {
-        toast({ 
-          title: 'Saldo insuficiente', 
-          description: 'Erro: Você não possui saldo disponível suficiente para realizar este estorno.', 
-          variant: 'destructive' 
-        });
-      } else {
-        const message =
-          typeof err === 'object' && err !== null && 'friendlyMessage' in err && typeof (err as { friendlyMessage?: unknown }).friendlyMessage === 'string'
-            ? (err as { friendlyMessage: string }).friendlyMessage
-            : 'Não foi possível solicitar o estorno.';
-        toast({ title: 'Falha no estorno', description: message, variant: 'destructive' });
-      }
+    } catch (err: unknown) {
+      // A mensagem do backend explica o motivo (venda já compensada, saldo para devolver o que já foi pago, recusa da
+      // rede...). Antes todo 400 virava "Saldo insuficiente", mesmo quando o motivo era outro.
+      const data = (err as { response?: { data?: { message?: string } } })?.response?.data;
+      const message =
+        data?.message ||
+        (typeof err === 'object' && err !== null && 'friendlyMessage' in err && typeof (err as { friendlyMessage?: unknown }).friendlyMessage === 'string'
+          ? (err as { friendlyMessage: string }).friendlyMessage
+          : 'Não foi possível estornar a venda.');
+      toast({ title: 'Estorno não realizado', description: message, variant: 'destructive' });
     } finally {
       setIsRefunding(false);
     }
@@ -507,8 +498,10 @@ function TransactionRowActions({ tx }: { tx: TransactionStatementItem }) {
             <div className="bg-rose-50 border border-rose-100 p-4 rounded-xl space-y-2">
               <h4 className="text-sm font-bold text-rose-900">Atenção: Ação irreversível</h4>
               <p className="text-xs text-rose-700 leading-relaxed">
-                Ao confirmar, o valor de <strong>R$ {tx.amount.toFixed(2)}</strong> será devolvido ao portador do cartão.
-                O saldo da sua conta será debitado imediatamente para cobrir este estorno.
+                Ao confirmar, o estorno é enviado à bandeira e o valor de <strong>R$ {tx.amount.toFixed(2)}</strong> volta ao
+                portador do cartão. As parcelas que você ainda não recebeu são canceladas da sua agenda; o que já foi pago a
+                você é debitado do seu saldo. Vendas já enviadas à bandeira (compensação do fim do dia) ainda não podem
+                ser estornadas por aqui.
               </p>
               <div className="mt-2 bg-white/50 p-2 rounded-lg text-[12px] font-mono text-rose-800 space-y-1">
                 <div><strong>Data da Venda:</strong> {formatDateTime(tx.createdAt)}</div>
