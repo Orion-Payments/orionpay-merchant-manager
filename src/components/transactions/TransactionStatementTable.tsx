@@ -157,8 +157,9 @@ const statusUI: Record<
     Icon: XCircle,
   },
   REVERSED: {
-    label: 'Cancelado',
-    className: 'bg-rose-100 text-rose-800 border-rose-200',
+    // Venda estornada na rede (0400): o valor voltou ao portador (FIN-17)
+    label: 'Estornado',
+    className: 'bg-amber-100 text-amber-800 border-amber-200',
     Icon: XCircle,
   },
   UNKNOWN: {
@@ -173,7 +174,7 @@ function normalizeStatus(status: string): keyof typeof statusUI {
 
   if (s.includes('CAPTURED') || s.includes('CAPTURADO') || s.includes('APPROVED')) return 'CAPTURED';
   if (s.includes('AUTHORIZED') || s.includes('AUTORIZADO')) return 'AUTHORIZED';
-  if (s.includes('DENIED') || s.includes('NEGADO') || s.includes('REJECTED')) return 'DENIED';
+  if (s.includes('DENIED') || s.includes('DECLINED') || s.includes('NEGADO') || s.includes('REJECTED')) return 'DENIED';
   if (s.includes('REVERSED') || s.includes('REVERTIDO') || s.includes('CANCELADO')) return 'REVERSED';
   if (s.includes('REFUNDED') || s.includes('ESTORNADO')) return 'REFUNDED';
   if (s.includes('FAILED') || s.includes('FALHA') || s.includes('ERROR')) return 'FAILED';
